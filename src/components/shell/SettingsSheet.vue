@@ -21,6 +21,7 @@ import { ACCOUNT_DELETION_ENABLED, DELETE_CONFIRM_WORD, deleteMyAccount } from '
 import { error as hapticError } from '../../services/haptics'
 import UserAvatar from '../common/UserAvatar.vue'
 import BannerScene from '../common/BannerScene.vue'
+import PushSettings from '../push/PushSettings.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -205,6 +206,8 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2.6" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
             </button>
           </div>
+
+          <PushSettings />
 
           <div class="grid grid-cols-2 gap-2">
             <button type="button" class="st-legal" @click="pick({ to: '/privacidad' })">

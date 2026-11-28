@@ -9,6 +9,8 @@
  *     · Oculta el splash nativo cuando la app ya montó.
  *     · Botón "atrás" de Android: router.back() si hay historial; en la raíz
  *       minimiza/cierra la app (comportamiento esperado por Google Play).
+ *     · Push: initPush() (services/push.js) — sólo refresca el token si el
+ *       permiso ya estaba dado; nunca pide permiso al abrir.
  *
  * Los plugins se importan dinámicamente sólo en nativo, así el bundle web no
  * carga código que nunca va a usar. Nunca tira: cualquier error se loguea.
@@ -44,6 +46,9 @@ export async function initNative(router) {
       else App.exitApp()
     })
   } catch (e) { console.warn('[native] back button', e) }
+
+  // Push (no-op sin VITE_PUSH_ENABLED=1). No se espera: no frena el splash.
+  import('./push').then((m) => m.initPush(router)).catch((e) => console.warn('[native] push', e))
 
   try {
     const { SplashScreen } = await import('@capacitor/splash-screen')

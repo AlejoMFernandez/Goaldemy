@@ -288,6 +288,8 @@ export async function continueWithGoogle(redirectPath = '/profile') {
  * Limpia el estado local y cierra la sesión en Supabase
  */
 export async function logout() {
+    // Push: este celu deja de recibir avisos de esta cuenta (no-op en web).
+    try { await (await import('./push')).forgetDeviceToken(); } catch {}
     supabase.auth.signOut();
 
     setAuthUserState({
