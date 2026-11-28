@@ -15,11 +15,11 @@
           <div class="min-w-0">
             <h1 class="text-2xl sm:text-3xl font-display font-bold text-white mb-0 leading-tight">{{ comp?.name || 'Competición' }}</h1>
             <div class="flex items-center gap-2 mt-0.5 min-w-0">
-              <span v-if="!loading && !failed" class="w-2 h-2 flex-none rounded-full" aria-hidden="true"
+              <span v-if="!loading && !failed && !notFound" class="w-2 h-2 flex-none rounded-full" aria-hidden="true"
                 :class="seasonStatus.live ? 'bg-emerald-400 cp-pulse' : seasonStatus.inSeason ? 'bg-emerald-400' : 'bg-slate-600'"></span>
               <p class="text-blue-300 text-sm font-medium mb-0 truncate">
                 {{ comp?.tagline || comp?.country || '' }}
-                <span v-if="!loading && !failed" class="text-slate-500 font-normal">
+                <span v-if="!loading && !failed && !notFound" class="text-slate-500 font-normal">
                   · {{ seasonStatus.live ? 'En vivo' : seasonStatus.inSeason ? 'Temporada en curso' : 'Fuera de temporada' }}
                 </span>
               </p>
