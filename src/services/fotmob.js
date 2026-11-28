@@ -1,42 +1,61 @@
-const PROXY_BASE = '/fotmob';
+/**
+ * FOTMOB (vía proxy /fotmob de vite.config.js / vercel.json).
+ *
+ * El catálogo de ligas vive en UN solo lugar: services/competitions.js
+ * (COMPETITIONS). Acá sólo se derivan de ahí las ligas del ticker del inicio
+ * (`home: true`). Para sumar una liga: ver el comentario de competitions.js.
+ *
+ * Cada pestaña de FotMob (table/stats/fixtures/overview) se pide una sola vez
+ * por liga cada CACHE_TTL_MS y las pedidas simultáneas se comparten (antes la
+ * página de una liga bajaba fixtures y stats dos veces, y el hub de
+ * competiciones disparaba ~30 descargas del HTML de FotMob para el buildId).
+ */
+import { COMPETITIONS } from './competitions';
 
-const LEAGUES = {
-  WORLD_CUP: { id: 77, name: 'Copa del Mundo 2026', country: 'Internacional', ccode: 'INT', active: true, slug: 'world-cup' },
-  PREMIER_LEAGUE: { id: 47, name: 'Premier League', country: 'England', ccode: 'ENG', active: false, slug: 'premier-league' },
-  LA_LIGA: { id: 87, name: 'La Liga', country: 'Spain', ccode: 'ESP', active: false, slug: 'la-liga' },
-  SERIE_A: { id: 55, name: 'Serie A', country: 'Italy', ccode: 'ITA', active: false, slug: 'serie-a' },
-  BUNDESLIGA: { id: 54, name: 'Bundesliga', country: 'Germany', ccode: 'GER', active: false, slug: 'bundesliga' },
-  LIGUE_1: { id: 53, name: 'Ligue 1', country: 'France', ccode: 'FRA', active: false, slug: 'ligue-1' },
-  LIGA_ARGENTINA: { id: 112, name: 'Liga Profesional', country: 'Argentina', ccode: 'ARG', active: false, slug: 'liga-argentina' }
-};
+const PROXY_BASE = '/fotmob';
+const CACHE_TTL_MS = 25 * 1000;   // < 30 s: el refresco en vivo de CompetitionPage siempre trae datos nuevos
+const ERROR_TTL_MS = 10 * 1000;   // un error se recuerda poco, para no martillar a FotMob
+
+// Ligas "del inicio" (ticker de partidos, filtro de Equipos), derivadas del catálogo único.
+const LEAGUES = Object.fromEntries(
+  COMPETITIONS.filter(c => c.home).map(c => [
+    c.slug.toUpperCase().replace(/-/g, '_'),
+    { id: c.id, name: c.name, country: c.country, slug: c.slug, active: c.status === 'live' },
+  ])
+);
 
 const ACTIVE_LEAGUES = Object.values(LEAGUES).filter(l => l.active);
 const PAUSED_LEAGUES = Object.values(LEAGUES).filter(l => !l.active);
 
 let _buildId = null;
+let _buildIdPromise = null;
 
 async function getBuildId() {
   if (_buildId) return _buildId;
-  try {
-    const html = await fetch(`${PROXY_BASE}/`).then(r => r.text());
-    const match = html.match(/"buildId"\s*:\s*"([^"]+)"/);
-    if (match) {
-      _buildId = match[1];
-      return _buildId;
+  if (_buildIdPromise) return _buildIdPromise;
+  _buildIdPromise = (async () => {
+    try {
+      const html = await fetch(`${PROXY_BASE}/`).then(r => r.text());
+      const match = html.match(/"buildId"\s*:\s*"([^"]+)"/);
+      if (match) { _buildId = match[1]; return _buildId; }
+    } catch (e) {
+      console.warn('[fotmob] no se pudo obtener el buildId:', e?.message || e);
+    } finally {
+      _buildIdPromise = null;
     }
-  } catch (e) {
-    console.warn('Failed to fetch FotMob buildId:', e);
-  }
-  return null;
+    return null;
+  })();
+  return _buildIdPromise;
 }
 
-async function fetchFotMob(leagueId, tab = 'overview') {
+async function fetchFotMobRaw(leagueId, tab) {
   const buildId = await getBuildId();
   if (!buildId) throw new Error('Could not resolve FotMob buildId');
   const url = `${PROXY_BASE}/_next/data/${buildId}/en/leagues/${leagueId}/${tab}.json`;
   const response = await fetch(url);
   if (!response.ok) {
     if (response.status === 404) {
+      // FotMob redeployó: el buildId viejo ya no sirve
       _buildId = null;
       const retryBuildId = await getBuildId();
       if (retryBuildId) {
@@ -48,6 +67,21 @@ async function fetchFotMob(leagueId, tab = 'overview') {
     throw new Error(`FotMob API error: ${response.status}`);
   }
   return response.json();
+}
+
+// Caché en memoria + deduplicación de pedidos en vuelo, por liga y pestaña.
+const _cache = new Map(); // key → { at, ttl, promise }
+function fetchFotMob(leagueId, tab = 'overview') {
+  const key = `${leagueId}:${tab}`;
+  const hit = _cache.get(key);
+  if (hit && Date.now() - hit.at < hit.ttl) return hit.promise;
+  const entry = { at: Date.now(), ttl: CACHE_TTL_MS, promise: null };
+  entry.promise = fetchFotMobRaw(leagueId, tab).catch((err) => {
+    entry.ttl = ERROR_TTL_MS;
+    throw err;
+  });
+  _cache.set(key, entry);
+  return entry.promise;
 }
 
 export async function getLeagueTable(leagueId) {
@@ -79,7 +113,7 @@ export async function getLeagueTable(leagueId) {
       table: addFormToTeams(tableData.data?.table?.all || []), tables: [], lastUpdated: new Date().toISOString()
     };
   } catch (error) {
-    console.error('Error getting league table:', error);
+    console.warn('[fotmob] league table:', error?.message || error);
     return { league: {}, table: [], tables: [], lastUpdated: new Date().toISOString() };
   }
 }
@@ -97,7 +131,7 @@ export async function getTopScorers(leagueId, limit = 10) {
       goals: player.value, country: player.ccode
     }));
   } catch (error) {
-    console.error('Error getting top scorers:', error);
+    console.warn('[fotmob] top scorers:', error?.message || error);
     return [];
   }
 }
@@ -115,7 +149,7 @@ export async function getTopAssists(leagueId, limit = 10) {
       assists: player.value, country: player.ccode
     }));
   } catch (error) {
-    console.error('Error getting top assists:', error);
+    console.warn('[fotmob] top assists:', error?.message || error);
     return [];
   }
 }
@@ -138,7 +172,7 @@ export async function getUpcomingMatches(leagueId, limit = 5) {
         pageUrl: match.pageUrl || null,
       }));
   } catch (error) {
-    console.error('Error getting upcoming matches:', error);
+    console.warn('[fotmob] upcoming matches:', error?.message || error);
     return [];
   }
 }
@@ -162,7 +196,7 @@ export async function getTodayMatches(leagueId) {
         id: match.id, date: match.status.utcTime, home: match.home, away: match.away, status: match.status, pageUrl: match.pageUrl
       }));
   } catch (error) {
-    console.error('Error getting today matches:', error);
+    console.warn('[fotmob] today matches:', error?.message || error);
     return [];
   }
 }
@@ -179,7 +213,7 @@ export async function getAllMatches(leagueId) {
       status: { finished: match.status.finished, started: match.status.started, score: match.status.scoreStr }
     }));
   } catch (error) {
-    console.error('Error getting all matches:', error);
+    console.warn('[fotmob] all matches:', error?.message || error);
     return [];
   }
 }
@@ -201,14 +235,15 @@ export function deriveSeasonStatus(matches) {
   return { live, inSeason };
 }
 
+// `unknown: true` si FotMob no respondió: el hub no muestra "Fuera de temporada"
+// cuando en realidad no sabe nada.
 export async function getSeasonStatus(leagueId) {
   try {
-    const matches = await getAllMatches(leagueId);
-    return deriveSeasonStatus(matches);
-  } catch (error) {
-    console.error('Error getting season status:', error);
-    return { live: false, inSeason: false };
+    await fetchFotMob(leagueId, 'fixtures');
+  } catch {
+    return { live: false, inSeason: false, unknown: true };
   }
+  return deriveSeasonStatus(await getAllMatches(leagueId));
 }
 
 // Estructura de la fase de eliminación (bracket real con drawOrder por llave).
@@ -219,29 +254,36 @@ export async function getPlayoff(leagueId) {
     const data = raw.pageProps || raw;
     return data.playoff || null;
   } catch (error) {
-    console.error('Error getting playoff:', error);
+    console.warn('[fotmob] playoff:', error?.message || error);
     return null;
   }
 }
 
+/**
+ * Todo lo de una liga en una llamada. `failed: true` cuando FotMob no respondió
+ * NINGUNA pestaña (proxy caído, sin red): la página muestra el estado de error
+ * con "Reintentar" en vez de tablas vacías que parecen "fuera de temporada".
+ */
 export async function getLeagueOverview(leagueId) {
-  try {
-    const [table, scorers, assists, matches, allMatches, playoff] = await Promise.all([
-      getLeagueTable(leagueId).catch(() => ({ league: {}, table: [], tables: [], lastUpdated: new Date().toISOString() })),
-      getTopScorers(leagueId, 5).catch(() => []),
-      getTopAssists(leagueId, 5).catch(() => []),
-      getUpcomingMatches(leagueId, 5).catch(() => []),
-      getAllMatches(leagueId).catch(() => []),
-      getPlayoff(leagueId).catch(() => null)
-    ]);
-    return { table, topScorers: scorers, topAssists: assists, upcomingMatches: matches, allMatches, playoff };
-  } catch (error) {
-    console.error('Error getting league overview:', error);
+  const tabs = ['table', 'stats', 'fixtures', 'overview'];
+  const probes = await Promise.allSettled(tabs.map(t => fetchFotMob(leagueId, t)));
+  const failed = probes.every(p => p.status === 'rejected');
+  if (failed) {
     return {
       table: { league: {}, table: [], tables: [], lastUpdated: new Date().toISOString() },
-      topScorers: [], topAssists: [], upcomingMatches: [], allMatches: [], playoff: null
+      topScorers: [], topAssists: [], upcomingMatches: [], allMatches: [], playoff: null, failed: true,
     };
   }
+  // Las pestañas ya están en caché: los parsers no vuelven a pedir nada.
+  const [table, scorers, assists, matches, allMatches, playoff] = await Promise.all([
+    getLeagueTable(leagueId),
+    getTopScorers(leagueId, 5),
+    getTopAssists(leagueId, 5),
+    getUpcomingMatches(leagueId, 5),
+    getAllMatches(leagueId),
+    getPlayoff(leagueId),
+  ]);
+  return { table, topScorers: scorers, topAssists: assists, upcomingMatches: matches, allMatches, playoff, failed: false };
 }
 
 export async function getTeamDetails(teamId) {
