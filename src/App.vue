@@ -13,6 +13,8 @@ import ClaimNotificationStack from './components/rewards/ClaimNotificationStack.
 import TopBar from './components/shell/TopBar.vue';
 import TabBar from './components/shell/TabBar.vue';
 import SettingsSheet from './components/shell/SettingsSheet.vue';
+import DesktopSidebar from './components/shell/DesktopSidebar.vue';
+import { navWidth } from './components/shell/desktop-nav';
 import { authReady } from './services/auth';
 import { setSuppressOverlays } from './stores/notifications';
 import { installPresence, setPresenceGame } from './services/presence';
@@ -75,6 +77,7 @@ export default {
     TopBar,
     TabBar,
     SettingsSheet,
+    DesktopSidebar,
   },
   data() {
     return {
@@ -117,6 +120,18 @@ export default {
     },
     // Reserva el ancho de la sidebar en desktop → el contenido "corta" en la barra
     // y nunca queda por debajo. Sin sesión o en /login no reserva nada.
+    // Barra lateral de navegación (izquierda) en escritorio: todo salvo login/registro.
+    showDesktopNav() {
+      return this.isLg && !this.isAuthLayout
+    },
+    // Ancho que ocupa la barra lateral (0 en mobile). Lee desktopNav.collapsed → reactivo.
+    navW() {
+      return this.showDesktopNav ? navWidth() : 0
+    },
+    // El shell se corre a la derecha lo que ocupa la barra (con la transición de padding).
+    frameStyle() {
+      return this.navW ? { paddingLeft: this.navW + 'px' } : null
+    },
     hasSidebar() {
       return !this.isAuthLayout && sidebarState.hasUser
     },
@@ -132,7 +147,13 @@ export default {
       // el ancho del contenedor local (por eso esta única variable alcanza
       // para cualquier nivel de anidamiento). Sumada al -50vw de cada full-bleed,
       // recentra el elemento exactamente en el borde real del viewport.
-      const fbVars = { '--fb-shift': (this.hasSidebar && this.isLg) ? '30px' : '0px' }
+      // --fb-w: ancho real del área de contenido (viewport menos la barra lateral
+      // izquierda). Los full-bleed usan width:var(--fb-w) y se centran sobre ella;
+      // como la barra corre al <main> entero, --fb-shift no cambia.
+      const fbVars = {
+        '--fb-shift': (this.hasSidebar && this.isLg) ? '30px' : '0px',
+        '--fb-w': this.navW ? `calc(100vw - ${this.navW}px)` : '100vw',
+      }
       // Card flotante de amigos a la derecha en desktop: ya no es una columna
       // full-height, sino una card centrada y separada del borde. Reservamos un
       // gutter fino (~72px = ancho card + inset) para que el contenido no quede
@@ -239,9 +260,12 @@ export default {
 <template>
   <div class="relative min-h-dvh text-slate-100" :class="isHubZone ? 'bg-[#0b1220]' : 'bg-gradient-to-br from-slate-950 via-slate-900 to-slate-800'">
     <BrandedBackground v-if="!isHubZone" />
+    <!-- Escritorio: barra lateral primero en el DOM → es lo primero que recorre el teclado -->
+    <a v-if="showDesktopNav" href="#contenido" class="skip-link">Saltar al contenido</a>
+    <DesktopSidebar v-if="showDesktopNav" />
     <!-- Shell del contenido: el rail de amigos reserva 60px SOLO en el contenido
          (main + footer), no en el header → el navbar ocupa el 100% del ancho. -->
-    <div class="min-h-dvh min-w-0 transition-[padding] duration-300 shell-safe-x"
+    <div class="min-h-dvh min-w-0 transition-[padding] duration-300 shell-safe-x" :style="frameStyle"
          :class="[isAuthLayout ? 'grid grid-rows-[1fr]' : 'grid grid-rows-[auto_auto_1fr_auto]', showTabBar ? 'shell-pad-tabbar' : '']">
       <TopBar v-if="!isAuthLayout && !isImmersive" />
       <!-- Juegos en mobile: sin top bar, a pantalla completa. Este espaciador
@@ -249,8 +273,10 @@ export default {
            GameShell mide el primer <nav> del documento para calcular su alto
            (100dvh − navbar), así el juego descuenta el safe-area sin tocar GameShell. -->
       <nav v-if="isImmersive && !isLg && !isAuthLayout" class="shell-safe-top" aria-hidden="true"></nav>
+      <!-- AppNavBar ya no se ve (ni en mobile ni en escritorio), pero sigue montada:
+           mantiene usuario/cosméticos/notificaciones en realtime y los espeja en shellState. -->
       <AppNavBar v-if="!isAuthLayout" />
-      <main :style="shellStyle" :class="isAuthLayout ? 'shell-auth-safe relative z-10 min-h-0 lg:min-h-dvh min-w-0 grid place-items-center px-4 py-0 lg:py-8' : (isImmersive ? 'relative z-10 w-full min-w-0 max-w-[1600px] mx-auto px-3 sm:px-6 py-0' : 'relative z-10 w-full min-w-0 max-w-[1600px] mx-auto px-6 py-10 lg:py-12')">
+      <main id="contenido" tabindex="-1" :style="shellStyle" :class="isAuthLayout ? 'shell-auth-safe relative z-10 min-h-0 lg:min-h-dvh min-w-0 grid place-items-center px-4 py-0 lg:py-8' : (isImmersive ? 'relative z-10 w-full min-w-0 max-w-[1600px] mx-auto px-3 sm:px-6 py-0' : 'relative z-10 w-full min-w-0 max-w-[1600px] lg:max-w-[1360px] mx-auto px-6 py-10 lg:py-12')">
         <RouterView v-if="!authBooting" v-slot="{ Component, route }">
           <Transition :name="routeTransition" mode="out-in">
             <!-- w-full lg:w-auto solo en el layout de auth (login/register):
@@ -288,6 +314,10 @@ export default {
 </template>
 
 <style>
+/* Link "Saltar al contenido" (sólo visible al enfocarlo con teclado) */
+.skip-link { position: fixed; left: 12px; top: -60px; z-index: 100; padding: 10px 16px; border-radius: 12px; background: #fbbf24; color: #0f172a; font-weight: 800; transition: top .15s ease; }
+.skip-link:focus { top: 12px; }
+#contenido:focus { outline: none; }
 /* ── Transiciones entre pantallas (Moodboard 06) ── */
 /* Pestañas con dirección: 240 ms */
 .route-tab-fwd-leave-active, .route-tab-back-leave-active { transition: opacity 120ms ease, transform 120ms ease; }

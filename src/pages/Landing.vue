@@ -693,10 +693,10 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer); desktopMq?.removeEv
    viewport. Ver comentario de .full-bleed en MatchTicker.vue: --fb-shift
    corrige el corrimiento que introduce el gutter de la sidebar de amigos. */
 .hero-fullbleed {
-  width: 100vw;
+  width: var(--fb-w, 100vw);
   position: relative;
   left: 50%;
-  margin-left: calc(-50vw + var(--fb-shift, 0px));
+  margin-left: calc(var(--fb-w, 100vw) / -2 + var(--fb-shift, 0px));
 }
 /* Fondo del hero de invitado: usado siempre (video, si hay, se superpone encima) */
 .hero-aurora {

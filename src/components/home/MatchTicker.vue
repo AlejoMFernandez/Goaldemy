@@ -129,14 +129,15 @@ function openMatch(m) {
 .no-scrollbar { scroll-behavior: smooth; }
 
 /* Rompe el max-width/padding de <main> para ocupar el 100% del viewport.
-   --fb-shift (seteada en App.vue) corrige el corrimiento constante que
+   --fb-w (App.vue) es el ancho del área de contenido: el viewport menos la
+   barra lateral de escritorio. --fb-shift (seteada en App.vue) corrige el corrimiento constante que
    introduce el gutter derecho de la sidebar de amigos (padding asimétrico
    en <main>) — sin esa corrección el truco -50vw asume que <main> queda
    centrado simétrico en el viewport y el ticker se corta de un lado. */
 .full-bleed {
-  width: 100vw;
+  width: var(--fb-w, 100vw);
   position: relative;
   left: 50%;
-  margin-left: calc(-50vw + var(--fb-shift, 0px));
+  margin-left: calc(var(--fb-w, 100vw) / -2 + var(--fb-shift, 0px));
 }
 </style>
