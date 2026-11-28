@@ -299,7 +299,11 @@ export default {
     // Al cerrar se liberan las escenas en cola (logros → ¡PUM! → cosméticos)
     watch(() => props.show, (val) => {
       if (val) runSequence()
-      else { clearAll(); setSuppressOverlays(false) }
+      else {
+        clearAll(); setSuppressOverlays(false)
+        // Push: después de la primera partida terminada se ofrece la pantalla previa (no-op en web)
+        if (!props.guest) import('@/services/push').then((m) => m.afterGameFinished()).catch(() => {})
+      }
     })
     onMounted(() => { if (props.show) runSequence() })
     onUnmounted(clearAll)

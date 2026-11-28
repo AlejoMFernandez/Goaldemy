@@ -15,6 +15,7 @@
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:exported="true">
 
             <intent-filter>
@@ -23,6 +24,17 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Push (FCM): ícono chico blanco y canal por defecto ("fulvo", lo crea services/push.js) -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_fulvo" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/fulvo_notification" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="fulvo" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -38,4 +50,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 13+: el permiso se pide recién después de la primera partida (services/push.js) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>
