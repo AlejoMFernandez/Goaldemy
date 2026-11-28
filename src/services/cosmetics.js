@@ -501,6 +501,28 @@ export function clearAlbumNew(codes = null) {
 }
 export function isAlbumNew(code) { return notificationsState.albumNew.includes(code) }
 
+/**
+ * Piezas que ya se mostraron con su propia escena (cofre, resultado de la liga):
+ * se marcan como vistas para que checkCosmeticUnlocks no las anuncie otra vez,
+ * y quedan con el NUEVO en la Colección.
+ */
+export function markCosmeticsSeen(codes = []) {
+  const { id } = getAuthUser() || {}
+  const list = (codes || []).filter(Boolean)
+  if (!id || !list.length) return
+  try {
+    const raw = localStorage.getItem(seenKeyFor(id))
+    if (raw) {
+      const seen = new Set(JSON.parse(raw) || [])
+      list.forEach(c => seen.add(c))
+      localStorage.setItem(seenKeyFor(id), JSON.stringify([...seen]))
+    }
+    // Sin caché todavía (nunca corrió un chequeo en este dispositivo): no se toca.
+  } catch { /* sin localStorage */ }
+  loadAlbumNew(id)
+  addAlbumNew(id, list)
+}
+
 // Revisión con debounce: la piden los logros, las subidas de nivel, el fin de partida,
 // el pase, la tienda… y se hace una sola vez por tanda.
 let _checkTimer = null
