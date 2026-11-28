@@ -28,6 +28,7 @@ import { GAME_ART, GAME_POSTER_META } from '@/services/game-art'
 import { tap, success } from '@/services/haptics'
 import { sparks, center, smoke, reducedMotion } from '@/services/game-fx'
 import PrizePeek from '@/components/rewards/PrizePeek.vue'
+import SummaryOffers from '@/components/shop/SummaryOffers.vue' // intento extra / revancha / premio doble (zona Economía)
 
 const CONFETTI_COLORS = ['#fbbf24', '#34d399', '#22d3ee', '#818cf8', '#f472b6', '#ffffff']
 const CONFETTI = Array.from({ length: 14 }, (_, i) => ({
@@ -39,7 +40,7 @@ const FLAME_PATH = 'M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3
 
 export default {
   name: 'GameSummaryPopup',
-  components: { PrizePeek },
+  components: { PrizePeek, SummaryOffers },
   props: {
     show: { type: Boolean, default: false },
     corrects: { type: Number, default: 0 },
@@ -364,7 +365,7 @@ export default {
     function goBack() { leaveTo(props.guest ? '/' : props.backPath) }
     watch(phase, (p) => { if (p === 1 && won.value) success() })
 
-    return { barCombo, barEl,
+    return { barCombo, barEl, slug,
       phase, won, animatedXp, starsRevealed, starCount, accuracy, precisionLine, missing, ballsTotal, xpBarWidth,
       levelShown, levelPop, claimGate, guestPreview, guestSummary, guestTotalXp, guestShowsAccumulated,
       subLine, totalXp, chips, didLevelUp, nextPrize, nextPrizeTypeLabel, perCorrect,
@@ -487,6 +488,7 @@ export default {
 
           <!-- 4 · acciones -->
           <div class="sm-go" :class="{ in: phase >= 6 }">
+            <SummaryOffers v-if="!guest && phase >= 6" :slug="slug" :won="won" :xp="totalXp" />
             <button v-if="!guest" type="button" class="next" :disabled="leaving" @click="goNext">
               <span class="t">
                 <span class="a">{{ nextIsGame ? 'SIGUIENTE JUEGO' : 'VER JUEGOS DEL DÍA' }}</span>
