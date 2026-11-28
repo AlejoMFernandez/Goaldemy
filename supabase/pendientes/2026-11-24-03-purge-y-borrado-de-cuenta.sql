@@ -20,6 +20,19 @@
 --      borrarle XP, logros, sesiones y perfil a cualquiera (los UUID se ven
 --      en el ranking). Apple además exige borrado de cuenta in-app.
 --
+--  REVISADO 2026-11-28 contra PROD_SCHEMA.md (rama feat/cuenta-moderacion):
+--   - En prod NO existe purge_user_data, pero _purge_ghost_users_core la llama
+--     → la purga de fantasmas está ROTA hoy. Este parche la crea y la arregla.
+--   - Faltaban tablas reales: prode_picks, prode_champion_picks,
+--     referral_claims (referred_id / referrer_id), bug_reports; y las nuevas
+--     de moderación (user_blocks, content_reports).
+--   - user_profiles no tiene columna user_id: se borra sólo por id.
+--   - delete_user_admin (panel admin) ahora usa el mismo núcleo: antes no
+--     borraba billetera, pase, etc., y fallaba si el usuario había invitado
+--     a alguien (referred_by sin ON DELETE).
+--   - Consulta de diagnóstico al final (comentada): FKs hacia auth.users sin
+--     ON DELETE CASCADE/SET NULL que podrían frenar auth.admin.deleteUser.
+--
 --  RIESGO: Bajo. El cliente no llama purge_user_data hoy. Si un admin la
 --      usaba desde la app, sigue funcionando (rol admin).
 --
@@ -69,9 +82,20 @@ DECLARE
     'level_up_bonus_claims:user_id', 'achievement_xp_awards:user_id',
     'direct_messages:sender_id', 'direct_messages:recipient_id',
     'connections:user_a', 'connections:user_b',
-    'notifications:to_user', 'duel_challenges:challenger_id', 'duel_challenges:opponent_id'
-  ];
-  v_tab TEXT; v_col TEXT;
+    'notifications:to_user', 'duel_challenges:challenger_id', 'duel_challenges:opponent_id',
+    -- 2026-11-28: tablas reales de prod que faltaban (PROD_SCHEMA.md)
+    'prode_picks:user_id', 'prode_champion_picks:user_id',
+    'referral_claims:referred_id', 'referral_claims:referrer_id',
+    'bug_reports:user_id',
+    -- 2026-11-28: moderación (2026-11-28-moderacion-chat.sql). Los reportes
+    -- QUE HIZO se borran; los reportes CONTRA él quedan con reported_user_id
+    -- en NULL (FK ON DELETE SET NULL) y el texto del mensaje como evidencia.
+    'user_blocks:blocker_id', 'user_blocks:blocked_id',
+    'content_reports:reporter_id',
+    -- tablas nuevas de otras tandas (se saltean si no existen)
+    'user_weekly_missions:user_id', 'user_season_pass:user_id', 'user_collections:user_id',
+    'push_tokens:user_id', 'user_push_tokens:user_id', 'purchases:user_id', 'iap_receipts:user_id'
+  ];  v_tab TEXT; v_col TEXT;
 BEGIN
   IF p_user_id IS NULL THEN RETURN; END IF;
 
@@ -100,13 +124,8 @@ BEGIN
     DELETE FROM public.subscriptions WHERE user_id = p_user_id;
   END IF;
 
-  -- Perfil (id o user_id según el entorno)
-  BEGIN
-    DELETE FROM public.user_profiles WHERE id = p_user_id;
-  EXCEPTION WHEN undefined_column THEN NULL; END;
-  BEGIN
-    DELETE FROM public.user_profiles WHERE user_id = p_user_id;
-  EXCEPTION WHEN undefined_column THEN NULL; END;
+  -- Perfil. En prod la PK es user_profiles.id (no hay columna user_id).
+  DELETE FROM public.user_profiles WHERE id = p_user_id;
 END$$;
 REVOKE ALL ON FUNCTION public._purge_user_data_core(UUID) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._purge_user_data_core(UUID) TO service_role;
@@ -137,4 +156,45 @@ END$$;
 REVOKE ALL ON FUNCTION public.delete_my_account() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.delete_my_account() TO authenticated;
 
+-- Panel admin: borrar un usuario con el mismo núcleo (misma firma que prod).
+CREATE OR REPLACE FUNCTION public.delete_user_admin(target_user_id UUID)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT EXISTS (SELECT 1 FROM public.user_profiles WHERE id = auth.uid() AND role = 'admin') THEN
+    RAISE EXCEPTION 'No tienes permisos de administrador' USING ERRCODE = '42501';
+  END IF;
+  IF auth.uid() = target_user_id THEN
+    RAISE EXCEPTION 'No puedes eliminarte a ti mismo';
+  END IF;
+  PERFORM public._purge_user_data_core(target_user_id);
+  DELETE FROM auth.users WHERE id = target_user_id;
+END$$;
+REVOKE ALL ON FUNCTION public.delete_user_admin(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.delete_user_admin(UUID) TO authenticated;
+
 COMMIT;
+
+-- ─── Diagnóstico (solo lectura, correr aparte) ──────────────────────
+-- FKs que apuntan a auth.users o user_profiles SIN borrado en cascada /
+-- SET NULL. Si aparece alguna tabla que no está en la lista "targets" de
+-- _purge_user_data_core, sumala ahí: si no, auth.admin.deleteUser falla.
+--
+-- SELECT c.conrelid::regclass AS tabla, a.attname AS columna,
+--        c.confrelid::regclass AS apunta_a, c.confdeltype AS on_delete -- a=no action, r=restrict, c=cascade, n=set null
+-- FROM pg_constraint c
+-- JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+-- WHERE c.contype = 'f'
+--   AND c.confrelid IN ('auth.users'::regclass, 'public.user_profiles'::regclass)
+--   AND c.confdeltype NOT IN ('c', 'n')
+-- ORDER BY 1;
+
+-- ─── ROLLBACK ───────────────────────────────────────────────────────
+-- BEGIN;
+--   DROP FUNCTION IF EXISTS public.delete_my_account();
+--   DROP FUNCTION IF EXISTS public.purge_user_data(uuid);      -- en prod no existía
+--   DROP FUNCTION IF EXISTS public._purge_user_data_core(uuid);
+--   DROP FUNCTION IF EXISTS public._caller_can_manage_user(uuid);
+--   -- delete_user_admin: volver a correr supabase/delete_user_admin.sql
+--   -- (o restaurar la definición guardada en backup_20261126).
+-- COMMIT;

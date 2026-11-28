@@ -6,6 +6,8 @@
 //  2. Exige body { confirm: "BORRAR" } (la UI pide tipearlo).
 //  3. Cancela la suscripción activa en Stripe / MercadoPago (para no seguir
 //     cobrándole a una cuenta borrada). Si falla, ABORTA sin borrar nada.
+//     Las de App Store / Google Play no se pueden cancelar desde acá: la UI
+//     le pide al usuario que las cancele en la tienda (con link).
 //  4. Borra los archivos del usuario en Storage (carpeta "<uid>/" de cada bucket).
 //  5. purge_user_data(uid) con service_role (parche 03): XP, logros, sesiones,
 //     billetera, pase, DMs, amistades, perfil…
@@ -17,15 +19,29 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': Deno.env.get('FRONTEND_URL') || '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+// Orígenes permitidos: la web (FRONTEND_URL) + la app nativa de Capacitor
+// (Android sirve desde https://localhost, iOS desde capacitor://localhost).
+// Antes sólo se permitía FRONTEND_URL → desde la app nativa el navegador
+// bloqueaba la respuesta por CORS y el borrado parecía fallar.
+const ALLOWED_ORIGINS = [
+  ...(Deno.env.get('FRONTEND_URL') || '').split(',').map((s) => s.trim()).filter(Boolean),
+  'capacitor://localhost', 'https://localhost', 'http://localhost',
+]
+function corsFor(req: Request): Record<string, string> {
+  const origin = req.headers.get('Origin') || ''
+  const allowAll = !Deno.env.get('FRONTEND_URL')
+  return {
+    'Access-Control-Allow-Origin': allowAll ? '*' : (ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0]),
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin',
+  }
 }
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
 
 serve(async (req) => {
+  const corsHeaders = corsFor(req)
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
 
@@ -59,6 +75,8 @@ serve(async (req) => {
     if (purgeError) throw new Error(`purge_user_data: ${purgeError.message}`)
     // DMs explícitos (por si purge_user_data es la versión vieja en algún entorno)
     await admin.from('direct_messages').delete().or(`sender_id.eq.${uid},recipient_id.eq.${uid}`)
+    // referred_by no tiene ON DELETE: si invitó a alguien, deleteUser fallaría por FK.
+    await admin.from('user_profiles').update({ referred_by: null }).eq('referred_by', uid)
 
     // 6) Usuario de Auth
     const { error: delError } = await admin.auth.admin.deleteUser(uid)
@@ -73,29 +91,40 @@ serve(async (req) => {
 })
 
 async function cancelProviderSubscription(admin: SupabaseClient, uid: string) {
-  const { data: sub } = await admin.from('subscriptions')
-    .select('provider, provider_subscription_id, status, current_period_end')
-    .eq('user_id', uid).maybeSingle()
-  if (!sub?.provider_subscription_id) return
-  if (sub.status !== 'active' && sub.status !== 'past_due') return
+  // Se recorren todas las filas: con maybeSingle(), si algún entorno tuviera
+  // 2+ filas (sin el UNIQUE(user_id)), daba error y no se cancelaba nada.
+  const { data: subs, error } = await admin.from('subscriptions')
+    .select('provider, provider_subscription_id, status')
+    .eq('user_id', uid)
+  if (error) throw new Error(`subscriptions: ${error.message}`)
 
-  if (sub.provider === 'stripe') {
-    const key = Deno.env.get('STRIPE_SECRET_KEY')
-    if (!key) throw new Error('STRIPE_SECRET_KEY no configurado')
-    const res = await fetch(`https://api.stripe.com/v1/subscriptions/${sub.provider_subscription_id}`, {
-      method: 'DELETE', headers: { Authorization: `Basic ${btoa(key + ':')}` },
-    })
-    // 404 = ya no existe en Stripe → nada que cancelar
-    if (!res.ok && res.status !== 404) throw new Error(`Stripe cancel: ${res.status} ${await res.text()}`)
-  } else if (sub.provider === 'mercadopago') {
-    const token = Deno.env.get('MERCADOPAGO_ACCESS_TOKEN')
-    if (!token) throw new Error('MERCADOPAGO_ACCESS_TOKEN no configurado')
-    const res = await fetch(`https://api.mercadopago.com/preapproval/${sub.provider_subscription_id}`, {
-      method: 'PUT',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'cancelled' }),
-    })
-    if (!res.ok && res.status !== 404) throw new Error(`MP cancel: ${res.status} ${await res.text()}`)
+  for (const sub of subs || []) {
+    if (!sub?.provider_subscription_id) continue
+    if (sub.status !== 'active' && sub.status !== 'past_due') continue
+
+    if (sub.provider === 'stripe') {
+      const key = Deno.env.get('STRIPE_SECRET_KEY')
+      if (!key) throw new Error('STRIPE_SECRET_KEY no configurado')
+      const res = await fetch(`https://api.stripe.com/v1/subscriptions/${sub.provider_subscription_id}`, {
+        method: 'DELETE', headers: { Authorization: `Basic ${btoa(key + ':')}` },
+      })
+      // 404 = ya no existe en Stripe → nada que cancelar
+      if (!res.ok && res.status !== 404) throw new Error(`Stripe cancel: ${res.status} ${await res.text()}`)
+    } else if (sub.provider === 'mercadopago') {
+      const token = Deno.env.get('MERCADOPAGO_ACCESS_TOKEN')
+      if (!token) throw new Error('MERCADOPAGO_ACCESS_TOKEN no configurado')
+      const res = await fetch(`https://api.mercadopago.com/preapproval/${sub.provider_subscription_id}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'cancelled' }),
+      })
+      if (!res.ok && res.status !== 404) throw new Error(`MP cancel: ${res.status} ${await res.text()}`)
+    } else {
+      // App Store / Google Play (o RevenueCat): el servidor NO puede cancelar
+      // una suscripción de la tienda. La app le avisa al usuario que la cancele
+      // desde la tienda (pantalla "Borrar mi cuenta"). Seguimos con el borrado.
+      console.log(`delete-account: suscripción de tienda (${sub.provider}) sin cancelar por servidor`, uid)
+    }
   }
 }
 
