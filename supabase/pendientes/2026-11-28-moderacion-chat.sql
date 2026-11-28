@@ -460,7 +460,25 @@ END$$;
 REVOKE ALL ON FUNCTION public.admin_hide_message(TEXT, UUID, BOOLEAN) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_hide_message(TEXT, UUID, BOOLEAN) TO authenticated;
 
+-- ─── 8. Retención: reportes resueltos/descartados se borran al año ──
+-- (Lo promete /borrar-cuenta y la Política de privacidad.)
+CREATE OR REPLACE FUNCTION public._purge_old_content_reports()
+RETURNS INTEGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE n INTEGER;
+BEGIN
+  DELETE FROM public.content_reports
+  WHERE created_at < now() - interval '1 year' AND status <> 'open';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END$$;
+REVOKE ALL ON FUNCTION public._purge_old_content_reports() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._purge_old_content_reports() TO service_role;
+
 COMMIT;
+
+-- ─── Opcional: pg_cron (el proyecto ya lo usa para los DMs) ─────────
+-- SELECT cron.schedule('purge-old-content-reports', '17 5 * * *', $$SELECT public._purge_old_content_reports()$$);
 
 -- ─── Verificación (correr aparte, con un usuario de prueba) ─────────
 -- SELECT public._mod_filter_text('sos un pelotuuudo');           -- {"action":"mask","text":"sos un ****"}
@@ -476,6 +494,8 @@ COMMIT;
 --   DROP TRIGGER IF EXISTS trg_mod_dm_before_insert ON public.direct_messages;
 --   DROP TRIGGER IF EXISTS trg_mod_dm_before_update ON public.direct_messages;
 --   DROP TRIGGER IF EXISTS trg_mod_global_before_insert ON public.global_chat_messages;
+--   SELECT cron.unschedule('purge-old-content-reports');  -- si lo programaste
+--   DROP FUNCTION IF EXISTS public._purge_old_content_reports();
 --   DROP FUNCTION IF EXISTS public.admin_hide_message(TEXT, UUID, BOOLEAN);
 --   DROP FUNCTION IF EXISTS public.admin_resolve_report(UUID, TEXT, TEXT);
 --   DROP FUNCTION IF EXISTS public.admin_list_reports(TEXT, INT);
