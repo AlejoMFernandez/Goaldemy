@@ -443,6 +443,10 @@ export function getAuthUser() {
 try {
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
         const u = session?.user || null;
+        // Sign in with Apple (web): guardar el token para revocarlo si borra la cuenta.
+        if (_event === 'SIGNED_IN' && session?.provider_refresh_token && u?.app_metadata?.provider === 'apple') {
+            import('./apple-token').then(m => m.maybeSaveAppleWebToken(session)).catch(() => {});
+        }
         if (u) {
             setAuthUserState({ id: u.id, email: u.email, email_confirmed_at: u.email_confirmed_at || u.confirmed_at || null }, { replace: true });
             loadExtendedProfile();

@@ -8,7 +8,9 @@
  *  - Arriba de todo: MI perfil (avatar equipado + nivel/XP + acciones). El avatar
  *    lleva al perfil (con hover que lo deja claro).
  *  - Debajo: mis amigos (jugando → en línea → desconectados) con presencia en vivo.
- *  - Chat 1-a-1 integrado.
+ *  - Chat 1-a-1 integrado, con moderación (services/moderation.js): menú ⋯ con
+ *    Bloquear/Desbloquear y Reportar usuario; tocar un mensaje del otro muestra
+ *    "Reportar mensaje" (ReportSheet). Sin el SQL de moderación → no aparece.
  *  - Abajo de todo: accesos rápidos (Desafíos, Reportar bug).
  *  - Mobile (<lg): ya NO hay cluster flotante (tapaba contenido y competía con
  *    la tab bar). La lista/chat vive embebida en /social → Amigos (prop
@@ -34,7 +36,7 @@ import {
 } from '../services/direct-messages'
 import { formatTimeOnly, formatDayLabel } from '../services/formatters'
 import { supabase } from '../services/supabase'
-import { pushErrorToast, pushSuccessToast, pushDmToast } from '../stores/notifications'
+import { pushErrorToast, pushSuccessToast, pushDmToast, pushInfoToast } from '../stores/notifications'
 import { normalizeSearch } from '../services/text'
 import { playNotifySound } from '../services/sounds'
 import { setSidebarUser, sidebarState } from '../stores/sidebar'
@@ -42,10 +44,12 @@ import { shellState } from './shell/shell-state'
 import UserAvatar from './common/UserAvatar.vue'
 import ChallengesModal from './rewards/ChallengesModal.vue'
 import ProfileHoverCard from './profile/ProfileHoverCard.vue'
+import ReportSheet from './social/ReportSheet.vue'
+import { isModerationAvailable, isBlockedSync, blockUser, unblockUser, MASKED_NOTICE } from '../services/moderation'
 
 export default {
   name: 'FriendsDock',
-  components: { UserAvatar, ChallengesModal, ProfileHoverCard },
+  components: { UserAvatar, ChallengesModal, ProfileHoverCard, ReportSheet },
   props: {
     embedded: { type: Boolean, default: false },
   },
@@ -79,6 +83,14 @@ export default {
       messages: [],
       newMessage: { content: '' },
       chatLoading: false,
+      // Moderación del chat
+      modAvailable: false,
+      peerBlocked: false,
+      blockBusy: false,
+      chatMenuOpen: false,
+      blockConfirmOpen: false,
+      selectedMsgId: null,
+      report: { open: false, messageId: null, preview: '' },
       // Realtime
       _rtChannel: null,
       _notifInterval: null,
@@ -228,6 +240,8 @@ export default {
     },
     onDocumentPointerDown(e) {
       if (this.embedded || !this.mobileOpen) return
+      // La hoja de reporte vive en <body>: tocarla no tiene que cerrar el dock.
+      if (this.report.open) return
       try {
         const panel = this.$refs.dockPanel
         const toggles = [this.$refs.desktopToggleBtn, this.$refs.mobileToggleBtn].filter(Boolean)
@@ -329,7 +343,9 @@ export default {
       this.activePeerId = peerId
       this.query = ''
       this.retentionInfoOpen = false
+      this.resetModUi()
       await this.loadPeerProfile(peerId)
+      await this.refreshModeration()
       await this.loadConversation()
       this.attachChatRealtime()
     },
@@ -339,8 +355,51 @@ export default {
       this.activePeer = { id: null }
       this.messages = []
       this.newMessage.content = ''
+      this.resetModUi()
       this.detachChatRealtime()
       this.loadThreads()
+    },
+    // ─── Moderación ───
+    resetModUi() { this.chatMenuOpen = false; this.blockConfirmOpen = false; this.selectedMsgId = null; this.peerBlocked = false },
+    async refreshModeration() {
+      try { this.modAvailable = await isModerationAvailable() } catch { this.modAvailable = false }
+      this.peerBlocked = this.modAvailable && isBlockedSync(this.activePeerId)
+    },
+    peerFirstName() { return String(this.activePeer.display_name || this.activePeer.email || 'este usuario').split(' ')[0] },
+    selectMsg(m) {
+      if (!this.modAvailable || this.isOwn(m) || m.optimistic) return
+      this.selectedMsgId = this.selectedMsgId === m.id ? null : m.id
+    },
+    openReport(m = null) {
+      this.chatMenuOpen = false
+      this.selectedMsgId = null
+      this.report = { open: true, messageId: m?.id || null, preview: m?.content || '' }
+    },
+    onReported({ blocked }) {
+      if (blocked) { this.peerBlocked = true; this.messages = this.messages.filter(m => this.isOwn(m)) }
+    },
+    askBlock() { this.chatMenuOpen = false; this.blockConfirmOpen = true },
+    async doBlock() {
+      if (this.blockBusy || !this.activePeerId) return
+      this.blockBusy = true
+      const res = await blockUser(this.activePeerId)
+      this.blockBusy = false
+      this.blockConfirmOpen = false
+      if (!res.ok) { pushErrorToast('No pudimos bloquearlo. Probá de nuevo.'); return }
+      this.peerBlocked = true
+      this.messages = this.messages.filter(m => this.isOwn(m))
+      pushInfoToast(`Bloqueaste a ${this.peerFirstName()}. Lo podés desbloquear desde Ajustes.`)
+      this.loadThreads()
+    },
+    async doUnblock() {
+      if (this.blockBusy || !this.activePeerId) return
+      this.chatMenuOpen = false
+      this.blockBusy = true
+      const res = await unblockUser(this.activePeerId)
+      this.blockBusy = false
+      if (!res.ok) { pushErrorToast('No pudimos desbloquearlo. Probá de nuevo.'); return }
+      this.peerBlocked = false
+      await this.loadConversation()
     },
     async loadPeerProfile(id) {
       try { const { data } = await getPublicProfile(id); this.activePeer = data ? { ...data, id } : { id } }
@@ -368,6 +427,7 @@ export default {
           const a = row.sender_id, b = row.recipient_id
           const ok = (a === this.user.id && b === peerId) || (a === peerId && b === this.user.id)
           if (!ok) return
+          if (this.messages.some(m => m.id === row.id)) return // ya lo reconcilió handleSubmit
           if (row.sender_id === this.user.id && row.recipient_id === peerId) {
             const idx = this.messages.findIndex(m => m.optimistic && !m.failed && m.content === row.content)
             if (idx !== -1) this.messages.splice(idx, 1, { ...row })
@@ -399,7 +459,17 @@ export default {
       await this.$nextTick()
       this.scrollChatToBottom()
       this.newMessage.content = ''
-      try { await sendDirectMessage(this.activePeer.id, trimmed) }
+      try {
+        // Reemplaza el optimista por la fila real: si el servidor tapó palabras
+        // con ****, el texto ya no coincide y antes el mensaje quedaba duplicado.
+        const res = await sendDirectMessage(this.activePeer.id, trimmed)
+        const idx = this.messages.findIndex(m => m.id === temp.id)
+        if (res?.row && idx !== -1) {
+          if (this.messages.some(m => m.id === res.row.id)) this.messages.splice(idx, 1)
+          else this.messages.splice(idx, 1, { ...res.row })
+        }
+        if (res?.masked) pushInfoToast(MASKED_NOTICE)
+      }
       catch (e) {
         const idx = this.messages.findIndex(m => m.id === temp.id)
         if (idx !== -1) this.messages[idx].failed = true
@@ -593,6 +663,27 @@ export default {
             <div class="font-bold text-white truncate leading-tight text-base">{{ activePeer.display_name || activePeer.email || 'Usuario' }}</div>
             <div class="text-xs text-slate-400 truncate mt-0.5">{{ activePresence.label }}</div>
           </div>
+          <div v-if="modAvailable" class="relative shrink-0">
+            <button type="button" @click="chatMenuOpen = !chatMenuOpen; retentionInfoOpen = false"
+              class="h-11 w-11 grid place-items-center rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition"
+              :class="chatMenuOpen ? 'bg-white/10' : ''" aria-label="Más opciones del chat" aria-haspopup="menu" :aria-expanded="chatMenuOpen">
+              <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+            </button>
+            <div v-if="chatMenuOpen" role="menu" aria-label="Opciones del chat" class="absolute right-0 top-12 z-30 w-56 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur-xl shadow-2xl p-1.5">
+              <button v-if="peerBlocked" type="button" role="menuitem" :disabled="blockBusy" @click="doUnblock"
+                class="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold text-slate-100 hover:bg-white/10 text-left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-[18px] w-[18px]" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>Desbloquear
+              </button>
+              <button v-else type="button" role="menuitem" :disabled="blockBusy" @click="askBlock"
+                class="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold text-slate-100 hover:bg-white/10 text-left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-[18px] w-[18px]" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Bloquear
+              </button>
+              <button type="button" role="menuitem" @click="openReport()"
+                class="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold text-rose-300 hover:bg-rose-500/10 text-left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-[18px] w-[18px]" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar usuario
+              </button>
+            </div>
+          </div>
           <div class="relative shrink-0">
             <button
               @mouseenter="retentionInfoOpen = true" @mouseleave="retentionInfoOpen = false"
@@ -621,7 +712,10 @@ export default {
                 <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400 bg-white/5 border border-white/10 rounded-full px-2.5 py-1">{{ g.label }}</span>
               </div>
               <ol class="flex flex-col gap-2 items-start">
-                <li v-for="m in g.items" :key="m.id" :class="['w-fit max-w-[85%] rounded-2xl px-3.5 py-2 text-slate-100 border', isOwn(m) ? 'ml-auto bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border-violet-400/40' : 'bg-violet-500/10 border-violet-400/25']">
+                <template v-for="m in g.items" :key="m.id">
+                <li :class="['w-fit max-w-[85%] rounded-2xl px-3.5 py-2 text-slate-100 border', isOwn(m) ? 'ml-auto bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border-violet-400/40' : 'bg-violet-500/10 border-violet-400/25', !isOwn(m) && modAvailable ? 'cursor-pointer' : '', selectedMsgId === m.id ? 'ring-1 ring-rose-400/60' : '']"
+                  :tabindex="!isOwn(m) && modAvailable ? 0 : undefined" :aria-expanded="!isOwn(m) && modAvailable ? selectedMsgId === m.id : undefined"
+                  @click="selectMsg(m)" @keydown.enter.prevent="selectMsg(m)">
                   <div class="whitespace-pre-line break-words text-sm">{{ m.content }}</div>
                   <div class="mt-0.5 text-[10px] text-slate-400 flex items-center gap-1" :class="isOwn(m) ? 'justify-end' : 'justify-start'">
                     <span>{{ formatTimeOnly(m.created_at) }}</span>
@@ -635,12 +729,35 @@ export default {
                     </span>
                   </div>
                 </li>
+                <li v-if="selectedMsgId === m.id" class="-mt-1">
+                  <button type="button" class="min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1.5 bg-rose-500/10 border border-rose-400/40 text-rose-300 text-[13px] font-bold" @click="openReport(m)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-[15px] w-[15px]" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar mensaje
+                  </button>
+                </li>
+                </template>
               </ol>
             </div>
           </div>
         </div>
 
-        <form @submit.prevent="handleSubmit" class="p-2.5 border-t border-white/10 bg-slate-900/80">
+        <div v-if="peerBlocked" class="p-2.5 border-t border-white/10 bg-slate-900/80 flex items-center gap-2" role="status">
+          <span class="flex-1 text-[13px] text-slate-300 leading-snug">Bloqueaste a {{ peerFirstName() }}. No te puede escribir y no ves sus mensajes.</span>
+          <button type="button" class="shrink-0 min-h-[44px] px-3 rounded-xl border border-white/15 text-sm font-semibold text-slate-100" :disabled="blockBusy" @click="doUnblock">Desbloquear</button>
+        </div>
+        <div v-if="blockConfirmOpen" class="absolute inset-0 z-40 flex items-end bg-black/70 p-3" role="alertdialog" aria-modal="true" aria-labelledby="dock-blk-t">
+          <div class="w-full rounded-2xl border border-rose-400/40 bg-slate-900 p-4 flex flex-col gap-2.5">
+            <h3 id="dock-blk-t" class="font-display font-bold text-white text-lg">¿Bloquear a {{ peerFirstName() }}?</h3>
+            <p class="text-[13px] text-slate-300 leading-snug">No te va a poder mandar mensajes y no vas a ver los suyos. No le avisamos. Lo podés desbloquear desde Ajustes → Usuarios bloqueados.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" class="min-h-[48px] rounded-xl border border-white/15 text-slate-200 font-bold" :disabled="blockBusy" @click="blockConfirmOpen = false">Cancelar</button>
+              <button type="button" class="min-h-[48px] rounded-xl bg-red-600 text-white font-extrabold disabled:opacity-50" :disabled="blockBusy" @click="doBlock">{{ blockBusy ? 'Bloqueando…' : 'Bloquear' }}</button>
+            </div>
+          </div>
+        </div>
+        <ReportSheet :open="report.open" source="dm" :user-id="activePeerId" :user-name="peerFirstName()" :message-id="report.messageId" :message-preview="report.preview"
+          @close="report.open = false" @done="onReported" />
+
+        <form v-if="!peerBlocked" @submit.prevent="handleSubmit" class="p-2.5 border-t border-white/10 bg-slate-900/80">
           <div class="flex items-center gap-2 rounded-full border border-white/15 bg-black/30 pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-violet-400/30 focus-within:border-violet-400/30 transition">
             <input v-model="newMessage.content" type="text" placeholder="Escribí un mensaje…" class="flex-1 bg-transparent outline-none text-slate-100 placeholder-slate-500 text-sm" @keydown.enter.exact.prevent="handleSubmit" />
             <button type="submit" class="shrink-0 h-8 w-8 grid place-items-center rounded-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white hover:brightness-110 transition active:scale-95">

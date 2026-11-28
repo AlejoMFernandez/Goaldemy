@@ -60,6 +60,8 @@ Identifiers → **+** → **Services IDs**.
 
 Keys → **+** → nombre `FULVO Apple Login` → tildá **Sign in with Apple** → Configure → App ID `ar.com.fulvo.app` → Continue → Register → **Download** (se baja UNA sola vez: guardala en un lugar seguro). Anotá el **Key ID**.
 
+Esta misma clave sirve para **revocar el token de Apple cuando alguien borra la cuenta** (Apple lo exige). Cargala como secrets de las Edge Functions (`APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_CLIENT_IDS`, `APPLE_TOKEN_ENC_KEY`): ver [CUENTA-MODERACION.md §Sign in with Apple](CUENTA-MODERACION.md#sign-in-with-apple-revocar-el-token-al-borrar-la-cuenta).
+
 ### 1.4 Clave para push (APNs, .p8)
 
 Keys → **+** → nombre `FULVO Push` → tildá **Apple Push Notifications service (APNs)** → Register → Download. Anotá el **Key ID**. Esta va a Firebase (§4), no a GitHub.
@@ -117,7 +119,7 @@ Users and Access → **Integrations** → App Store Connect API → **Team Keys*
 - **Screenshots**: como la app es sólo iPhone, alcanza con capturas de **6,9"** (1320 × 2868). Mínimo 3.
 - **App Review Information**: cargá una **cuenta de prueba** (email + contraseña de un usuario de FULVO ya confirmado). Sin esto, rechazan.
 - **Export compliance**: no te lo va a preguntar (ya está `ITSAppUsesNonExemptEncryption=false`).
-- **Borrar cuenta**: Apple lo exige. Está en Ajustes → "Borrar cuenta" (con `VITE_ACCOUNT_DELETION=1`).
+- **Borrar cuenta**: Apple lo exige. Está en Ajustes → "Borrar mi cuenta" (con `VITE_ACCOUNT_DELETION=1`; si el usuario entró con Apple, también se revoca su token).
 
 ---
 
@@ -161,7 +163,7 @@ Las dos van en Google Cloud (§5.1).
 - **Ads**: "No, mi app no tiene anuncios" (si más adelante se prende `VITE_ADS_ENABLED`, cambialo a Sí).
 - **Content rating** (cuestionario IARC): categoría Juego/Trivia; marcá que **los usuarios pueden interactuar** (chat) y que **no** hay apuestas con dinero real. Queda ~PEGI 12 / Teen.
 - **Target audience**: **13 años o más** (no marques menores de 13: te mete en las reglas de Familias).
-- **Data safety**: mismos datos que en Apple: Email, Nombre, ID de usuario, Fotos, Mensajes en la app, Actividad en la app, ID del dispositivo (push). Todos: recopilados, **no compartidos**, cifrados en tránsito, **el usuario puede pedir que se borren**. Link de borrado de cuenta: `https://fulvo.com.ar/privacidad` (o una página propia que explique cómo borrar desde Ajustes).
+- **Data safety**: mismos datos que en Apple: Email, Nombre, ID de usuario, Fotos, Mensajes en la app, Actividad en la app, ID del dispositivo (push). Todos: recopilados, **no compartidos**, cifrados en tránsito, **el usuario puede pedir que se borren**. Link de borrado de cuenta: `https://fulvo.com.ar/borrar-cuenta`.
 - **Government / Financial / Health / News**: No.
 - **Store listing**: ícono `store/play-store-512.png` (lo genera `npm run icons`), **feature graphic** 1024 × 500 (falta diseñarlo), mínimo 2 capturas de celular, descripción corta (80) y larga.
 

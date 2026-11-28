@@ -75,10 +75,11 @@ Más los textos legales actualizados.
 | `src/components/legal/PrivacyContent.vue`, `TermsContent.vue` | Reescritos |
 | `src/components/admin/AdminReports.vue` | **Nuevo** |
 | `src/pages/admin/AdminPanel.vue` | Pestaña "Reportes" |
+| `src/components/FriendsDock.vue` *(zona shell, rama `fix/cuenta-apple-dock`)* | Reportar/bloquear + fix del duplicado |
 | `src/router/router.js` *(compartido)* | 3 rutas lazy, agregado aislado |
 | `src/components/shell/SettingsSheet.vue` *(compartido, zona shell)* | Fila "Usuarios bloqueados"; "Borrar mi cuenta" siempre visible y navega a la pantalla; se sacó el diálogo inline |
 
-**No tocado, para coordinar:** `src/components/FriendsDock.vue` (zona shell, chat del escritorio). El bloqueo/ocultos ya se respetan ahí por RLS y los errores salen traducidos, pero no tiene botones de reportar/bloquear (en escritorio se puede hacer desde `/messages/:id`), y si el servidor tapa palabras el optimista puede quedar duplicado hasta recargar (reconcilia por texto). Arreglo sugerido: usar `const { row } = await sendDirectMessage(...)` y reemplazar el temporal por `row`, igual que `DirectChat.vue`.
+**Chat de escritorio (`src/components/FriendsDock.vue`)** — rama `fix/cuenta-apple-dock`: mismo menú ⋯ (Bloquear/Desbloquear, Reportar usuario), "Reportar mensaje" al tocar un mensaje del otro (reusa `ReportSheet.vue`), input reemplazado por "Desbloquear" si lo bloqueaste, y el optimista se reemplaza por la fila que devuelve el insert (ya no se duplica cuando el servidor tapa palabras). Tocar la hoja de reporte no cierra el dock.
 
 ---
 
@@ -98,12 +99,49 @@ Rollback: bloque comentado al final de cada archivo.
 ## 4. Lo que necesita Alejo
 
 - **Deploy**: `supabase functions deploy delete-account`. Secrets: `STRIPE_SECRET_KEY` y `MERCADOPAGO_ACCESS_TOKEN` (si hay suscripciones web; sin ellos, el borrado de alguien con plan web activo aborta a propósito), y opcional `FRONTEND_URL=https://fulvo.com.ar` (los orígenes de Capacitor ya se suman solos).
-- **Variable**: `VITE_ACCOUNT_DELETION=1` en Vercel y en el build nativo (`.env.local`; `.env.example` está en `.gitignore`, por eso no lo agregué). **Tiene que estar en 1 antes de mandar a revisión**: Apple no acepta "pedilo por mail".
+- **Variable**: `VITE_ACCOUNT_DELETION=1` en Vercel y en el build nativo (`.env.local`; ya figura en `.env.example`). **Tiene que estar en 1 antes de mandar a revisión**: Apple no acepta "pedilo por mail".
 - La moderación **no necesita variable**: se prende sola cuando el SQL existe (`get_blocked_users` responde). Sin el SQL, los botones dicen "Próximamente", sin errores en consola.
 - **Google Play Console → Seguridad de los datos → Eliminación de datos**: URL `https://fulvo.com.ar/borrar-cuenta`.
 - **App Store Connect**: en las notas de revisión decir que el borrado está en *Avatar → Ajustes → Borrar mi cuenta*, y el reporte/bloqueo en *Mensajes → ⋯* y tocando un mensaje. Dejar una cuenta de prueba con un amigo y un mensaje para que lo prueben.
 - Mirar **Admin → Reportes** seguido: las guías piden actuar rápido (apunté a < 24 h en los términos).
-- Si algún día se suma **Sign in with Apple**, Apple exige además revocar el token al borrar la cuenta (no está hecho porque hoy no hay login con Apple).
+- **Sign in with Apple**: cargar los secrets de la sección siguiente, aplicar `2026-11-28-apple-tokens.sql` y deployar `apple-token` + `delete-account`.
+
+---
+
+## Sign in with Apple: revocar el token al borrar la cuenta
+
+Apple exige que, si el usuario entró con Sign in with Apple y borra la cuenta, la app **revoque su token** (`POST https://appleid.apple.com/auth/revoke`). Para revocar hace falta un refresh (o access) token, y lo único que da el login es un *authorization code* que vence a los 5 minutos. Por eso:
+
+1. **Al iniciar sesión con Apple** el cliente llama, sin bloquear el login, a la Edge Function **`apple-token`**:
+   - **iOS nativo** (`social-auth.js`): manda el authorization code que devuelve `@capgo/capacitor-social-login` (en el modo actual del plugin viene en `result.accessToken.token`; con `useProperTokenExchange` vendría en `result.authorizationCode`; se toman los dos) y el `aud` del id token como `client_id` (el bundle `ar.com.fulvo.app`). El servidor lo canjea en `/auth/token` por un **refresh token**.
+   - **Web** (OAuth de Supabase, `auth.js`): en el `SIGNED_IN` del callback manda `session.provider_refresh_token` con `client_id = VITE_APPLE_CLIENT_ID` (Services ID). El servidor lo valida contra Apple antes de guardarlo. *A verificar en staging*: que Supabase entregue `provider_refresh_token` para Apple; si no viene, ese usuario queda sin token guardado (ver punto 3).
+   - El refresh token se guarda **cifrado con AES-GCM** (clave en un secret, la base nunca lo ve en claro) en `apple_auth_tokens`, sin acceso para `anon`/`authenticated`.
+2. **Al borrar la cuenta**, `delete-account` (antes de borrar datos) arma el `client_secret` (JWT ES256 firmado con la clave .p8), descifra el token y lo revoca.
+3. **Nunca bloquea el borrado**: sin secrets, sin tabla, sin token guardado (p. ej. cuentas de Apple creadas antes de deployar esto) o si Apple responde error → queda en los logs de la función (`delete-account: usuario de Apple sin revocar…`) y el borrado sigue.
+
+**Secrets de las Edge Functions** (Supabase → Project Settings → Edge Functions → Secrets; nunca al repo):
+
+| Secret | Qué es |
+|---|---|
+| `APPLE_TEAM_ID` | Team ID (developer.apple.com → Membership, 10 caracteres) |
+| `APPLE_KEY_ID` | Key ID de la clave "Sign in with Apple" (TIENDAS.md §1.3) |
+| `APPLE_PRIVATE_KEY` | Contenido entero del `.p8` (con `-----BEGIN PRIVATE KEY-----`; se aceptan `\n` escapados) |
+| `APPLE_CLIENT_IDS` | `ar.com.fulvo.app,ar.com.fulvo.web` (bundle + Services ID). Por defecto sólo el bundle |
+| `APPLE_TOKEN_ENC_KEY` | 32 bytes en base64 para cifrar: `openssl rand -base64 32`. **No cambiarla** después: los tokens guardados quedarían ilegibles |
+
+```bash
+supabase secrets set APPLE_TEAM_ID=... APPLE_KEY_ID=... APPLE_CLIENT_IDS=ar.com.fulvo.app,ar.com.fulvo.web
+supabase secrets set APPLE_PRIVATE_KEY="$(cat AuthKey_XXXXXXXXXX.p8)"
+supabase secrets set APPLE_TOKEN_ENC_KEY="$(openssl rand -base64 32)"
+supabase functions deploy apple-token
+supabase functions deploy delete-account
+```
+
+SQL: `supabase/pendientes/2026-11-28-apple-tokens.sql` (tabla nueva, independiente; aplicarlo antes de deployar `apple-token`).
+
+Archivos: `supabase/functions/_shared/apple.ts` (client secret, canje, revocación, cifrado), `supabase/functions/_shared/cors.ts` (CORS web + Capacitor, ahora compartido), `supabase/functions/apple-token/index.ts`, `supabase/functions/delete-account/index.ts`, `src/services/apple-token.js`, `src/services/social-auth.js`, `src/services/auth.js` (3 líneas en el listener).
+
+Verificado localmente (Node 22 con WebCrypto, misma API que Deno): el `client_secret` sale con header `ES256`/`kid`, claims `iss`/`aud`/`sub` correctos y la firma valida con la clave pública; el cifrado AES-GCM ida y vuelta da el mismo token. **No** se pudo probar contra Apple (sin cuenta ni claves): probarlo en staging con una cuenta de Apple de prueba → borrar la cuenta → en <https://appleid.apple.com> → *Iniciar sesión con Apple* FULVO tiene que desaparecer, y en los logs de `delete-account` tiene que aparecer `token de Apple revocado`.
 
 ---
 

@@ -97,6 +97,15 @@ export async function nativeSocialLogin(provider) {
     const { data, error } = await supabase.auth.signInWithIdToken({ provider, token, nonce: rawNonce })
     if (error) throw error
 
+    // Apple: guardar el token en el servidor para poder revocarlo si borra la cuenta.
+    // El código viene en authorizationCode (useProperTokenExchange) o, en modo
+    // legacy del plugin, en accessToken.token. No bloquea el login.
+    if (provider === 'apple') {
+      const code = res?.result?.authorizationCode || res?.result?.accessToken?.token || ''
+      import('./apple-token').then(({ saveAppleToken, audOf }) =>
+        saveAppleToken({ authorizationCode: code, clientId: audOf(token) })).catch(() => {})
+    }
+
     // Apple sólo manda el nombre la PRIMERA vez: lo guardamos en la metadata.
     const given = res?.result?.profile?.givenName
     const family = res?.result?.profile?.familyName
