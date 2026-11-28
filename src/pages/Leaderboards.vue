@@ -16,6 +16,9 @@ import { getUserRank } from '../services/xp'
 import { listConnections } from '../services/connections'
 import { loadLeaderboardPage, loadFriendsLeaderboard, withCosmetics, periodEndsAt, shortCountdown, initialOf } from '../services/social-hub'
 import { shellState, tapHaptic } from '../components/shell/shell-state'
+import { defineAsyncComponent } from 'vue'
+// Acceso a la liga semanal (sólo se dibuja con la liga activa)
+const HomeCompeticion = defineAsyncComponent(() => import('../components/rewards/HomeCompeticion.vue'))
 
 const PERIODS = [
   { value: 'all_time', label: 'Global' },
@@ -25,7 +28,7 @@ const PERIODS = [
 
 export default {
   name: 'Leaderboards',
-  components: { LeaderboardTable, UserAvatar, RouterLink },
+  components: { LeaderboardTable, UserAvatar, RouterLink, HomeCompeticion },
   data() {
     return {
       PERIODS,
@@ -206,6 +209,8 @@ export default {
         </label>
       </div>
     </header>
+
+    <HomeCompeticion v-if="logged" only="liga" class="mt-3.5" />
 
     <main class="pt-3.5 flex flex-col gap-2">
       <template v-if="scope !== 'penias'">

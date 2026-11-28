@@ -33,6 +33,7 @@ const HERO_VIDEO_POSTER = '/videoshero/hero-aerial-poster.jpg'
 // Async: pase y planes bajan en su propio chunk (deps pesadas fuera del
 // bundle inicial de la home). MonthlyPass trae su card + modal + datos.
 const MonthlyPass = defineAsyncComponent(() => import('../components/rewards/MonthlyPass.vue'))
+const HomeCompeticion = defineAsyncComponent(() => import('../components/rewards/HomeCompeticion.vue'))
 const PlanCard = defineAsyncComponent(() => import('../components/pricing/PlanCard.vue'))
 const LevelProgressionModal = defineAsyncComponent(() => import('../components/profile/LevelProgressionModal.vue'))
 const showProgression = ref(false)
@@ -501,6 +502,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer); desktopMq?.removeEv
           </button>
         </section>
 
+        <HomeCompeticion />
         <HomeTiles :tiles="homeTiles" :loading="home.loading" />
       </div>
 
@@ -512,6 +514,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer); desktopMq?.removeEv
                real para no ofrecer un juego todavía bloqueado. -->
           <QuickPlayHero v-if="!home.loading" :level="Number(home.level) || 1" />
           <div v-else class="h-[236px] rounded-3xl border border-amber-400/20 bg-white/[0.03] animate-pulse"></div>
+          <HomeCompeticion />
 
           <!-- Hero de perfil: solo desktop. En mobile nivel/racha/avatar ya
                están en la top bar del shell. -->

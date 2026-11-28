@@ -6,10 +6,12 @@
  * filas comunes. Tu fila se resalta en azul.
  *
  * rows: [{ rank, user_id, display_name, avatar_url, level, tier, total_xp, cos? }]
+ * cos trae borde/ícono y, si hay, el título equipado (titleText/titleRarity), que va al lado del nombre.
  * compact: versión chica para el hub Social (sin nivel/rango debajo del nombre).
  */
 import { RouterLink } from 'vue-router'
 import UserAvatar from '../common/UserAvatar.vue'
+import CosmeticTitle from '../rewards/CosmeticTitle.vue'
 import { initialOf } from '../../services/social-hub'
 
 defineProps({
@@ -56,7 +58,10 @@ const fmt = (n) => (Number(n) || 0).toLocaleString('es-AR')
           </span>
 
           <span class="flex-1 min-w-0 flex flex-col gap-px">
-            <span class="rk-name truncate">{{ r.user_id === meId ? 'Vos' : r.display_name }}</span>
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span class="rk-name truncate">{{ r.user_id === meId ? 'Vos' : r.display_name }}</span>
+              <CosmeticTitle v-if="r.cos?.titleText" class="min-w-0 shrink" :text="r.cos.titleText" :rarity="r.cos.titleRarity" :premium="r.cos.titlePremium" />
+            </span>
             <span v-if="!compact && (r.level != null || r.tier)" class="text-[11px] text-slate-400 truncate">
               <template v-if="r.level != null">Nivel {{ r.level }}</template><template v-if="r.level != null && r.tier"> · </template><template v-if="r.tier">{{ r.tier.label }}</template>
             </span>

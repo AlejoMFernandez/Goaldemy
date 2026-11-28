@@ -34,6 +34,9 @@ const Connections = () => import('../pages/games/Connections.vue');
 const FootballGrid = () => import('../pages/games/FootballGrid.vue');
 const StatChallenge = () => import('../pages/games/StatChallenge.vue');
 const Leaderboards = () => import('../pages/Leaderboards.vue');
+// Liga semanal + evento semanal (docs/relanzamiento/LIGA-EVENTOS.md)
+const Liga = () => import('../pages/Liga.vue');
+const Evento = () => import('../pages/Evento.vue');
 const AboutMe = () => import('../pages/info/AboutMe.vue');
 const AboutFulvo = () => import('../pages/info/AboutFulvo.vue');
 const AboutObjective = () => import('../pages/info/AboutObjective.vue');
@@ -96,6 +99,8 @@ const routes = [
     { path: '/games/football-grid', component: FootballGrid, meta: { immersive: true, zone: 'play', seo: { title: 'La Grilla', noindex: true } } },
     { path: '/games/stat-challenge', component: StatChallenge, meta: { requiresAuth: true, immersive: true, zone: 'play', seo: { title: 'Desafío de estadísticas', noindex: true } } },
     { path: '/leaderboards', component: Leaderboards, meta: { zone: 'data', seo: { title: 'Tabla de posiciones', description: 'Mirá el ranking global de jugadores de FULVO por XP, rachas y logros.' } } },
+    { path: '/liga', component: Liga, meta: { requiresAuth: true, zone: 'data', seo: { title: 'Liga semanal', noindex: true } } },
+    { path: '/evento', component: Evento, meta: { requiresAuth: true, zone: 'data', seo: { title: 'Evento de la semana', noindex: true } } },
     { path: '/u/:id', component: Profile, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Perfil de usuario', noindex: true } } },
     { path: '/notifications', component: Notifications, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Notificaciones', noindex: true } } },
     { path: '/messages', component: DirectMessages, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Mensajes', noindex: true } } },

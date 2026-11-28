@@ -12,12 +12,13 @@ import { previewText } from '../../services/chat-cards'
 import { publicName, initialOf } from '../../services/social-hub'
 import { presenceState } from '../../services/presence'
 import UserAvatar from '../../components/common/UserAvatar.vue'
+import CosmeticTitle from '../../components/rewards/CosmeticTitle.vue'
 
 let unsubscribeAuth = () => {}
 
 export default {
   name: 'DirectMessagesIndex',
-  components: { UserAvatar },
+  components: { UserAvatar, CosmeticTitle },
   data() {
     return { user: { id: null }, threads: [], cos: {}, loading: false, error: false }
   },
@@ -92,6 +93,7 @@ export default {
           <span class="flex-1 min-w-0">
             <span class="flex items-baseline gap-2">
               <span class="font-bold text-sm text-white truncate" :class="t.unread ? '' : 'font-semibold'">{{ publicName(t.profile) }}</span>
+              <CosmeticTitle v-if="cos[t.peer_id]?.titleText" class="min-w-0 shrink self-center" :text="cos[t.peer_id].titleText" :rarity="cos[t.peer_id].titleRarity" :premium="cos[t.peer_id].titlePremium" />
               <span class="ml-auto text-[11px] shrink-0" :class="t.unread ? 'text-amber-300 font-bold' : 'text-slate-500'">{{ when(t.last?.created_at) }}</span>
             </span>
             <span class="flex items-center gap-2 mt-0.5">

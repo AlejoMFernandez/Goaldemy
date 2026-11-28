@@ -107,7 +107,7 @@ export async function getDailyStreak(userId) {
 /**
  * Cosméticos equipados de VARIOS usuarios de una (para el ranking).
  * Hace 1 query al catálogo + 1 a user_profiles. Devuelve un map:
- *   { [userId]: { frameKey, iconGlyph, iconBg } }
+ *   { [userId]: { frameKey, iconGlyph, iconBg, titleText, titleRarity, titlePremium } }
  * Resiliente: si faltan columnas de fase 4, devuelve defaults.
  */
 export async function getEquippedCosmeticsBatch(userIds) {
@@ -122,9 +122,9 @@ export async function getEquippedCosmeticsBatch(userIds) {
 
   // Intento con icon_bg (fase 4d); si la columna no existe, sin ella.
   let profs = null
-  let res = await supabase.from('user_profiles').select('id, equipped_frame, equipped_icon, equipped_icon_bg').in('id', ids)
+  let res = await supabase.from('user_profiles').select('id, equipped_frame, equipped_icon, equipped_icon_bg, equipped_title').in('id', ids)
   if (res.error) {
-    res = await supabase.from('user_profiles').select('id, equipped_frame, equipped_icon').in('id', ids)
+    res = await supabase.from('user_profiles').select('id, equipped_frame, equipped_icon, equipped_title').in('id', ids)
   }
   if (!res.error) profs = res.data
 
@@ -135,12 +135,17 @@ export async function getEquippedCosmeticsBatch(userIds) {
   for (const p of profs || []) {
     const fr = byCode[p.equipped_frame]
     const ic = byCode[p.equipped_icon]
+    const ti = byCode[p.equipped_title]
     out[p.id] = {
       frameKey: fr?.style_key || 'none',
       iconGlyph: ic?.style_key || '',
       iconBg: p.equipped_icon_bg || 'emerald',
       dailyStreak: stats[p.id]?.dailyStreak || 0,
       frameLevel: stats[p.id]?.level ?? null,
+      // Título equipado (filas de ranking, liga, evento y mensajes)
+      titleText: ti?.name || '',
+      titleRarity: ti?.rarity || 'common',
+      titlePremium: !!ti?.premium_only,
     }
   }
   return out
@@ -423,6 +428,9 @@ export function unlockReason(c) {
     return a.description && a.name ? `Premio del logro «${a.name}»: ${a.description}` : `Premio del logro «${a.name || a.description}»`
   }
   if (c.premium_only) return 'Recompensa Premium'
+  // Exclusivos de la liga semanal y de los eventos (supabase/pendientes/2026-11-28-*)
+  if (String(c.code || '').startsWith('title_liga_')) return 'Salir 1.° de tu grupo en la liga semanal'
+  if (String(c.code || '').startsWith('title_evt_')) return 'Premio final de un evento semanal'
   if (c.unlock_level > 100) return 'Completar el Pase mensual'
   if (c.unlock_level > 1) return 'Alcanzaste el nivel ' + c.unlock_level
   return 'Recompensa desbloqueada'
@@ -494,6 +502,28 @@ export function clearAlbumNew(codes = null) {
   try { localStorage.setItem(albumNewKey(id), JSON.stringify(notificationsState.albumNew)) } catch {}
 }
 export function isAlbumNew(code) { return notificationsState.albumNew.includes(code) }
+
+/**
+ * Piezas que ya se mostraron con su propia escena (cofre, resultado de la liga):
+ * se marcan como vistas para que checkCosmeticUnlocks no las anuncie otra vez,
+ * y quedan con el NUEVO en la Colección.
+ */
+export function markCosmeticsSeen(codes = []) {
+  const { id } = getAuthUser() || {}
+  const list = (codes || []).filter(Boolean)
+  if (!id || !list.length) return
+  try {
+    const raw = localStorage.getItem(seenKeyFor(id))
+    if (raw) {
+      const seen = new Set(JSON.parse(raw) || [])
+      list.forEach(c => seen.add(c))
+      localStorage.setItem(seenKeyFor(id), JSON.stringify([...seen]))
+    }
+    // Sin caché todavía (nunca corrió un chequeo en este dispositivo): no se toca.
+  } catch { /* sin localStorage */ }
+  loadAlbumNew(id)
+  addAlbumNew(id, list)
+}
 
 // Revisión con debounce: la piden los logros, las subidas de nivel, el fin de partida,
 // el pase, la tienda… y se hace una sola vez por tanda.
