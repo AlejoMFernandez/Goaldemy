@@ -53,6 +53,10 @@ const Pricing = () => import('../pages/Pricing.vue');
 const Career = () => import('../pages/Career.vue');
 const PrivacyPolicy = () => import('../pages/legal/PrivacyPolicy.vue');
 const TermsOfService = () => import('../pages/legal/TermsOfService.vue');
+// Cuenta y moderación (feat/cuenta-moderacion)
+const AccountDelete = () => import('../pages/profile/AccountDelete.vue');
+const BlockedUsers = () => import('../pages/profile/BlockedUsers.vue');
+const DeleteAccountInfo = () => import('../pages/legal/DeleteAccountInfo.vue');
 // Shell mobile (tab bar): hubs nuevos
 const Social = () => import('../pages/Social.vue');
 const Coleccion = () => import('../pages/Coleccion.vue');
@@ -103,6 +107,9 @@ const routes = [
     { path: '/about/objetivo', component: AboutObjective, meta: { zone: 'hub', seo: { title: 'Nuestro objetivo', description: 'La misión detrás de FULVO.' } } },
     { path: '/privacidad', component: PrivacyPolicy, meta: { zone: 'hub', seo: { title: 'Política de privacidad' } } },
     { path: '/terminos', component: TermsOfService, meta: { zone: 'hub', seo: { title: 'Términos de servicio' } } },
+    { path: '/borrar-cuenta', component: DeleteAccountInfo, meta: { zone: 'hub', seo: { title: 'Borrar tu cuenta', description: 'Cómo borrar tu cuenta de FULVO y qué datos se eliminan.' } } },
+    { path: '/cuenta/borrar', component: AccountDelete, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Borrar mi cuenta', noindex: true } } },
+    { path: '/cuenta/bloqueados', component: BlockedUsers, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Usuarios bloqueados', noindex: true } } },
     // Play landing pages
     { path: '/play/points', component: PlayPoints, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Jugar', noindex: true } } },
     // /play/free (Juego Libre) retirado en MEJORAS12: redirige al índice por puntos
