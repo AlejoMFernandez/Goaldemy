@@ -30,6 +30,7 @@
 import { supabase } from '../services/supabase';
 import { createUserProfile, getUserProfileById, updateUserProfile } from './user-profiles';
 import { pushSuccessToast, pushInfoToast, pushErrorToast } from '../stores/notifications';
+import { publicOrigin } from './native';
 
 /**
  * TRADUCTOR DE ERRORES DE SUPABASE AUTH
@@ -181,7 +182,7 @@ export async function register(email, password, profileData = {}) {
             email,
             password,
             options: {
-                emailRedirectTo: `${window.location.origin}/login?confirmed=1`,
+                emailRedirectTo: `${publicOrigin()}/login?confirmed=1`,
                 data: extra.display_name ? { display_name: extra.display_name } : undefined,
             }
         });
@@ -314,7 +315,7 @@ export async function resetPasswordForEmail(email) {
     }
 
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: window.location.origin + '/reset-password',
+        redirectTo: publicOrigin() + '/reset-password',
     })
     if (error) {
         console.error('[auth.js resetPasswordForEmail]:', error)

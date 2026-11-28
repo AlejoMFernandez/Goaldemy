@@ -25,6 +25,16 @@ export function platform() {
   try { return Capacitor.getPlatform() } catch { return 'web' }
 }
 
+/**
+ * Origen público para links que salen de la app (emails de confirmación y de
+ * recuperar contraseña). En nativo window.location.origin es https://localhost
+ * y esos links no andarían: se usa la web pública.
+ */
+export function publicOrigin() {
+  if (!isNative()) return window.location.origin
+  return String(import.meta.env?.VITE_PUBLIC_URL || 'https://fulvo.com.ar').replace(/\/+$/, '')
+}
+
 let _initialized = false
 
 export async function initNative(router) {
