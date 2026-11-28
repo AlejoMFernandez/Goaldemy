@@ -24,6 +24,13 @@
 
         </activity>
 
+        <!-- AdMob (anuncios con premio, services/ads.js). OBLIGATORIO con el plugin instalado:
+             sin esto la app se cierra al abrir. El valor por defecto es el App ID de PRUEBA
+             de Google; reemplazalo en res/values/strings.xml por el de tu cuenta. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="@string/admob_app_id" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
