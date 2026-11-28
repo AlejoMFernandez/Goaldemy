@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tinte del ícono de notificación (verde FULVO) -->
+    <color name="fulvo_notification">#10B981</color>
+</resources>
