@@ -62,12 +62,29 @@ export async function getXpMultiplier() {
   return plan.xpMultiplier ?? 1.0
 }
 
-export async function getDailyChallengeLimit() {
+// Intentos extra comprados hoy (game_id → n). Cache corto: se invalida al comprar.
+let _extraCache = null
+let _extraCacheAt = 0
+export function invalidateExtraAttempts() { _extraCache = null; _extraCacheAt = 0 }
+
+export async function getDailyChallengeLimit(gameId = null) {
   // 1 intento por juego por día para TODOS los planes. El multi-play PRO se
   // retiró a propósito: el desafío diario debe ser único para que el ranking
   // y las rachas sean justos. (El campo dailyChallengesPerGame del plan queda
   // en la DB por compatibilidad, pero ya no habilita intentos extra.)
-  return 1
+  // Sí suman los intentos extra / revanchas pagados o gratis del día (servidor:
+  // tabla extra_attempts, RPC get_extra_attempts). Sin el SQL aplicado → 1.
+  if (!gameId) return 1
+  try {
+    if (!_extraCache || Date.now() - _extraCacheAt > 30_000) {
+      const { extraAttemptsByGame } = await import('./shop')
+      _extraCache = await extraAttemptsByGame()
+      _extraCacheAt = Date.now()
+    }
+    return 1 + (Number(_extraCache?.[gameId]) || 0)
+  } catch {
+    return 1
+  }
 }
 
 export async function getPowerupCounts() {
