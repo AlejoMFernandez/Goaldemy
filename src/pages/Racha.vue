@@ -16,6 +16,7 @@ import { RouterLink } from 'vue-router'
 import { appToday } from '@/services/app-date'
 import { getPlayedDaysInMonth, getStreakProfile, streakRange, appWeekday, addDaysKey } from '@/services/streak-calendar'
 import { getPowerupCounts } from '@/services/premium'
+import StreakSaveOffer from '@/components/shop/StreakSaveOffer.vue' // anuncio con premio (zona Economía)
 
 const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
 const HEAD = ['D', 'L', 'M', 'M', 'J', 'V', 'S']
@@ -100,6 +101,7 @@ const playedCount = computed(() => cells.value.filter(c => c.played).length)
           {{ protectorText }}
         </span>
       </div>
+      <StreakSaveOffer v-if="!loading" :streak="streak" :last-activity="profile?.lastActivity || ''" :protectors="protectors" @saved="protectors = (protectors || 0) + 1" />
       <RouterLink v-if="!loading && !playedToday" to="/" class="hero-cta">Jugar ahora</RouterLink>
     </section>
 
