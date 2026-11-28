@@ -27,6 +27,7 @@ import { shellState } from '../../components/shell/shell-state'
 import UserAvatar from '../../components/common/UserAvatar.vue'
 import ChatCard from '../../components/social/ChatCard.vue'
 import ChatShareSheet from '../../components/social/ChatShareSheet.vue'
+import CosmeticTitle from '../../components/rewards/CosmeticTitle.vue'
 
 // Silenciar / bloquear / reportar necesitan servidor (ver informe del PR).
 const CHAT_SAFETY_ENABLED = false
@@ -36,7 +37,7 @@ let unsubscribeDM = () => {}
 
 export default {
   name: 'DirectChat',
-  components: { UserAvatar, ChatCard, ChatShareSheet },
+  components: { UserAvatar, ChatCard, ChatShareSheet, CosmeticTitle },
   data() {
     return {
       user: { id: null, email: null },
@@ -270,6 +271,7 @@ export default {
           <span class="flex items-center gap-1.5 min-w-0">
             <span class="font-display font-bold text-base text-white truncate">{{ peerName }}</span>
             <span v-if="peerLevel != null" class="chat-lvl">NV {{ peerLevel }}</span>
+            <CosmeticTitle v-if="peerCos.titleText" class="min-w-0 shrink" :text="peerCos.titleText" :rarity="peerCos.titleRarity" :premium="peerCos.titlePremium" />
           </span>
           <span class="text-[11.5px] font-bold truncate" :class="'stc-' + presence.key">{{ presence.label }}</span>
         </span>
