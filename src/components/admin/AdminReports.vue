@@ -94,7 +94,7 @@ onMounted(load)
       No pudimos cargar los reportes. <button type="button" class="underline min-h-[44px]" @click="load">Reintentar</button>
     </div>
     <div v-else-if="!rows.length" class="rounded-2xl border border-dashed border-white/15 p-8 text-center text-slate-400">
-      No hay reportes {{ filter === 'open' ? 'abiertos' : 'en esta vista' }}. 🎉
+      No hay reportes {{ filter === 'open' ? 'abiertos' : 'en esta vista' }}.
     </div>
 
     <ul v-else class="space-y-3">
