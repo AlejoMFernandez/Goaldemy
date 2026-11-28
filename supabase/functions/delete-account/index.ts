@@ -8,6 +8,8 @@
 //     cobrándole a una cuenta borrada). Si falla, ABORTA sin borrar nada.
 //     Las de App Store / Google Play no se pueden cancelar desde acá: la UI
 //     le pide al usuario que las cancele en la tienda (con link).
+//  3b. Si entró con Apple: revoca el refresh token en appleid.apple.com/auth/revoke
+//     (lo exige Apple). Sin secrets APPLE_* o sin token guardado → log y sigue.
 //  4. Borra los archivos del usuario en Storage (carpeta "<uid>/" de cada bucket).
 //  5. purge_user_data(uid) con service_role (parche 03): XP, logros, sesiones,
 //     billetera, pase, DMs, amistades, perfil…
@@ -18,25 +20,9 @@
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { corsFor } from '../_shared/cors.ts'
+import { appleConfig, appleRevoke, decryptToken, hasAppleIdentity } from '../_shared/apple.ts'
 
-// Orígenes permitidos: la web (FRONTEND_URL) + la app nativa de Capacitor
-// (Android sirve desde https://localhost, iOS desde capacitor://localhost).
-// Antes sólo se permitía FRONTEND_URL → desde la app nativa el navegador
-// bloqueaba la respuesta por CORS y el borrado parecía fallar.
-const ALLOWED_ORIGINS = [
-  ...(Deno.env.get('FRONTEND_URL') || '').split(',').map((s) => s.trim()).filter(Boolean),
-  'capacitor://localhost', 'https://localhost', 'http://localhost',
-]
-function corsFor(req: Request): Record<string, string> {
-  const origin = req.headers.get('Origin') || ''
-  const allowAll = !Deno.env.get('FRONTEND_URL')
-  return {
-    'Access-Control-Allow-Origin': allowAll ? '*' : (ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0]),
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Vary': 'Origin',
-  }
-}
 
 serve(async (req) => {
   const corsHeaders = corsFor(req)
@@ -67,6 +53,10 @@ serve(async (req) => {
     // 3) Cancelar suscripción paga
     await cancelProviderSubscription(admin, uid)
 
+    // 3b) Sign in with Apple: revocar el token (Apple lo exige al borrar la cuenta).
+    //     Nunca bloquea el borrado: si falta config o token, queda logueado.
+    await revokeAppleIfNeeded(admin, user)
+
     // 4) Storage
     const removed = await deleteUserStorage(admin, uid)
 
@@ -89,6 +79,25 @@ serve(async (req) => {
     return json({ ok: false, error: 'No pudimos borrar la cuenta. Probá de nuevo o escribinos.' }, 500)
   }
 })
+
+async function revokeAppleIfNeeded(admin: SupabaseClient, user: any) {
+  if (!hasAppleIdentity(user)) return
+  try {
+    const cfg = appleConfig()
+    if (!cfg) { console.warn('delete-account: usuario de Apple sin revocar (faltan secrets APPLE_*)', user.id); return }
+    const { data: row, error } = await admin.from('apple_auth_tokens')
+      .select('client_id, refresh_token').eq('user_id', user.id).maybeSingle()
+    if (error) { console.warn('delete-account: apple_auth_tokens no disponible:', error.message); return }
+    if (!row?.refresh_token) { console.warn('delete-account: usuario de Apple sin refresh token guardado', user.id); return }
+    const token = await decryptToken(cfg, row.refresh_token)
+    const r = await appleRevoke(cfg, row.client_id, token, 'refresh_token')
+    if (r.ok) console.log('delete-account: token de Apple revocado', user.id)
+    else console.warn('delete-account: Apple revoke falló', user.id, r.error)
+    await admin.from('apple_auth_tokens').delete().eq('user_id', user.id)
+  } catch (e) {
+    console.warn('delete-account: error revocando Apple (sigo con el borrado)', user.id, e)
+  }
+}
 
 async function cancelProviderSubscription(admin: SupabaseClient, uid: string) {
   // Se recorren todas las filas: con maybeSingle(), si algún entorno tuviera
