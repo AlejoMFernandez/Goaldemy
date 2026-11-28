@@ -60,3 +60,15 @@ raw-video-sources/
 
 # Salidas de Claude (Cowork)
 Claude outputs/
+
+# Plantilla de variables (sin valores reales): sí se commitea
+!.env.example
+
+# Config de Firebase / firma nativa: la escribe el workflow desde secrets
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.p8
