@@ -20,6 +20,11 @@ import { soundManager } from '../../services/sounds'
 import UserAvatar from '../common/UserAvatar.vue'
 import BannerScene from '../common/BannerScene.vue'
 import PushSettings from '../push/PushSettings.vue'
+import { adsAvailable, showAdsPrivacyOptions } from '../../services/ads'
+
+// "Privacidad de anuncios" (consentimiento UMP de Google): sólo en la app con anuncios prendidos.
+const adsPrivacy = adsAvailable()
+function openAdsPrivacy() { showAdsPrivacyOptions().catch(() => {}) }
 
 const router = useRouter()
 const route = useRoute()
@@ -183,6 +188,8 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
           </div>
 
           <PushSettings />
+
+          <button v-if="adsPrivacy" type="button" class="st-legal w-full" @click="openAdsPrivacy">Privacidad de anuncios</button>
 
           <div class="grid grid-cols-2 gap-2">
             <button type="button" class="st-legal" @click="pick({ to: '/privacidad' })">

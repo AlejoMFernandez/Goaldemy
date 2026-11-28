@@ -96,5 +96,18 @@
 			</array>
 		</dict>
 	</array>
+	<!-- AdMob (services/ads.js). App ID de PRUEBA de Google: reemplazalo por el de tu cuenta. Sin esta clave la app se cierra al abrir con el plugin instalado. -->
+	<key>GADApplicationIdentifier</key>
+	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>Usamos este permiso para mostrarte anuncios más relevantes. Si no lo das, igual vas a ver anuncios con premio, pero no personalizados.</string>
+	<!-- SKAdNetwork: sumá la lista completa que publica Google para AdMob antes de subir a la tienda. -->
+	<key>SKAdNetworkItems</key>
+	<array>
+		<dict>
+			<key>SKAdNetworkIdentifier</key>
+			<string>cstr6suwn9.skadnetwork</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -291,6 +291,8 @@ export async function continueWithGoogle(redirectPath = '/profile') {
 export async function logout() {
     // Push: este celu deja de recibir avisos de esta cuenta (no-op en web).
     try { await (await import('./push')).forgetDeviceToken(); } catch {}
+    // Compras (RevenueCat): desvincula este celu de la cuenta (no-op en web).
+    try { await (await import('./iap')).iapLogout(); } catch {}
     supabase.auth.signOut();
 
     setAuthUserState({
