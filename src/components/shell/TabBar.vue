@@ -13,6 +13,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getUnclaimedCount, notificationsState } from '../../stores/notifications'
 import { tapHaptic } from './shell-state'
+import { NAV_TABS, isTabActive } from './nav-tabs'
 
 const route = useRoute()
 const router = useRouter()
@@ -20,17 +21,10 @@ const rewardCount = computed(() => getUnclaimedCount())
 // Piezas nuevas sin ver en la Colección (services/cosmetics.js → checkCosmeticUnlocks)
 const newCount = computed(() => notificationsState.albumNew.length)
 
-const TABS = [
-  { key: 'tienda', to: '/tienda', label: 'Tienda', match: ['/tienda', '/pricing'] },
-  { key: 'coleccion', to: '/coleccion', label: 'Colección', match: ['/coleccion', '/colecciones', '/camino', '/profile-edit'] },
-  { key: 'jugar', to: '/', label: 'Jugar', match: ['/', '/play/points'], center: true },
-  { key: 'pase', to: '/rewards', label: 'Pase', match: ['/rewards', '/racha', '/logros'] },
-  { key: 'social', to: '/social', label: 'Social', match: ['/social', '/leaderboards', '/competiciones', '/leagues', '/teams', '/team', '/messages', '/notifications'] },
-]
+const TABS = NAV_TABS
 
 function isActive(tab) {
-  const p = route.path
-  return tab.match.some(m => (m === '/' ? p === '/' : (p === m || p.startsWith(m + '/'))))
+  return isTabActive(tab, route.path)
 }
 function go(tab) {
   tapHaptic()
