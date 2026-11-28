@@ -5,11 +5,11 @@
  *  - Accesos 3×2: Mi perfil, Vestuario (= Colección/cosméticos), Notificaciones,
  *    Mensajes, Racha y Logros.
  *  - Premium, sonido, más opciones (editar perfil, desafíos, carrera, acerca
- *    de, reportar), legales, cerrar sesión y BORRAR CUENTA (lo exige Apple;
- *    solo con VITE_ACCOUNT_DELETION=1, usa services/account.js).
+ *    de, reportar, usuarios bloqueados), legales, cerrar sesión y BORRAR MI
+ *    CUENTA (lo exige Apple) → /cuenta/borrar (pages/profile/AccountDelete.vue).
  * "Reportar" y "Desafíos" reusan los modales de FriendsDock vía shell-state.
  */
-import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { logout, displayNameFor } from '../../services/auth'
 import { shellState, closeSettings, requestBugReport, requestChallenges, tapHaptic } from './shell-state'
@@ -17,8 +17,6 @@ import { getTierForLevel } from '../../services/tiers'
 import { resolveLevelProgress } from '../../services/xp'
 import { getEquippedCosmetics, titleClass } from '../../services/cosmetics'
 import { soundManager } from '../../services/sounds'
-import { ACCOUNT_DELETION_ENABLED, DELETE_CONFIRM_WORD, deleteMyAccount } from '../../services/account'
-import { error as hapticError } from '../../services/haptics'
 import UserAvatar from '../common/UserAvatar.vue'
 import BannerScene from '../common/BannerScene.vue'
 import PushSettings from '../push/PushSettings.vue'
@@ -58,6 +56,7 @@ const ROWS = computed(() => [
   { key: 'carrera', label: 'Modo Carrera', to: '/carrera', icon: 'M4 18l5-5 4 4 7-8M20 9V4h-5' },
   { key: 'acerca', label: 'Acerca de FULVO', to: '/about/fulvo', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 16v-4M12 8h.01' },
   { key: 'bug', label: 'Reportar un problema', action: 'bug', icon: 'M5 21V4h12l-2 4 2 4H5' },
+  { key: 'bloqueados', label: 'Usuarios bloqueados', to: '/cuenta/bloqueados', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM5.6 5.6l12.8 12.8' },
   ...(shellState.isAdmin ? [{ key: 'admin', label: 'Panel admin', to: '/admin', icon: 'M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z' }] : []),
 ])
 
@@ -82,39 +81,15 @@ function toggleSound() {
   tapHaptic()
 }
 
-// Borrar cuenta (Apple): confirmación tipeando BORRAR.
-const delOpen = ref(false)
-const delText = ref('')
-const delBusy = ref(false)
-const delError = ref('')
-const delInput = ref(null)
-function openDelete() {
-  tapHaptic()
-  delOpen.value = true; delText.value = ''; delError.value = ''
-  nextTick(() => delInput.value?.focus())
-}
-function cancelDelete() { if (!delBusy.value) delOpen.value = false }
-async function confirmDelete() {
-  if (delText.value.trim() !== DELETE_CONFIRM_WORD || delBusy.value) return
-  delBusy.value = true; delError.value = ''
-  const res = await deleteMyAccount(delText.value)
-  delBusy.value = false
-  if (!res.ok) { delError.value = res.error; hapticError(); return }
-  delOpen.value = false
-  closeSettings()
-  router.replace('/')
-}
-
 // Cerrar con Escape, al navegar, y bloquear el scroll del fondo mientras está abierta.
 function onKey(e) {
-  if (e.key !== 'Escape') return
-  if (delOpen.value) cancelDelete(); else closeSettings()
+  if (e.key === 'Escape') closeSettings()
 }
 watch(open, (v) => {
   if (typeof document === 'undefined') return
   document.documentElement.style.overflow = v ? 'hidden' : ''
   if (v) { soundOn.value = !!soundManager.enabled; document.addEventListener('keydown', onKey) }
-  else { document.removeEventListener('keydown', onKey); delOpen.value = false }
+  else document.removeEventListener('keydown', onKey)
 })
 watch(() => route.fullPath, () => closeSettings())
 onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document.documentElement.style.overflow = '' })
@@ -224,26 +199,10 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
 
           <div class="flex items-center justify-between">
             <span class="text-[11px] text-slate-600">FULVO · Hecho en Argentina</span>
-            <button v-if="ACCOUNT_DELETION_ENABLED" type="button" class="st-delete" @click="openDelete">Borrar cuenta</button>
+            <button type="button" class="st-delete" @click="pick({ to: '/cuenta/borrar' })">Borrar mi cuenta</button>
           </div>
         </div>
 
-        <!-- Confirmación de borrado -->
-        <Transition name="sheet-fade">
-          <div v-if="delOpen" class="st-del-wrap" role="alertdialog" aria-modal="true" aria-labelledby="st-del-t" aria-describedby="st-del-d">
-            <div class="st-del">
-              <h2 id="st-del-t" class="font-display font-bold text-lg text-white">¿Borrar tu cuenta?</h2>
-              <p id="st-del-d" class="text-[13px] text-slate-300 leading-snug">Se borra para siempre tu progreso, XP, logros, Fichas, Balones, cosméticos y mensajes. Si tenés un plan pago, se cancela. No se puede deshacer.</p>
-              <label for="st-del-in" class="text-xs font-bold text-slate-300">Para confirmar, escribí <strong class="text-red-300">{{ DELETE_CONFIRM_WORD }}</strong></label>
-              <input id="st-del-in" ref="delInput" v-model="delText" type="text" class="st-del-in" autocomplete="off" autocapitalize="characters" spellcheck="false" :placeholder="DELETE_CONFIRM_WORD" :disabled="delBusy" @keydown.enter.prevent="confirmDelete" />
-              <p v-if="delError" class="text-sm text-red-400" role="alert">{{ delError }}</p>
-              <div class="grid grid-cols-2 gap-2 mt-1">
-                <button type="button" class="st-del-no" :disabled="delBusy" @click="cancelDelete">Cancelar</button>
-                <button type="button" class="st-del-yes" :disabled="delText.trim() !== DELETE_CONFIRM_WORD || delBusy" @click="confirmDelete">{{ delBusy ? 'Borrando…' : 'Borrar cuenta' }}</button>
-              </div>
-            </div>
-          </div>
-        </Transition>
       </section>
     </Transition>
   </Teleport>
@@ -305,13 +264,6 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
 .st-legal { min-height: 44px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; font-weight: 600; color: #cbd5e1; }
 .st-logout { min-height: 48px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.14); color: #f1f5f9; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .st-delete { min-height: 44px; padding: 0 4px; color: #f87171; font-size: 12.5px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.st-del-wrap { position: absolute; inset: 0; z-index: 2; border-radius: 24px 24px 0 0; background: rgba(2,6,23,0.8); display: flex; align-items: flex-end; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); }
-.st-del { width: 100%; border-radius: 18px; padding: 16px; background: #131d33; border: 1px solid rgba(248,113,113,0.4); display: flex; flex-direction: column; gap: 10px; }
-.st-del-in { min-height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14); background: #0b1220; color: #f1f5f9; padding: 0 12px; font-size: 15px; outline: none; letter-spacing: 2px; }
-.st-del-in:focus { border-color: #f87171; box-shadow: 0 0 0 3px rgba(248,113,113,0.2); }
-.st-del-no { min-height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0; font-weight: 700; }
-.st-del-yes { min-height: 48px; border-radius: 12px; background: #dc2626; color: #fff; font-weight: 800; }
-.st-del-yes:disabled, .st-del-no:disabled { opacity: .4; }
 .sheet-fade-enter-active, .sheet-fade-leave-active { transition: opacity .22s ease; }
 .sheet-fade-enter-from, .sheet-fade-leave-to { opacity: 0; }
 .sheet-up-enter-active { transition: transform .34s cubic-bezier(.16, 1, .3, 1), opacity .34s ease; }

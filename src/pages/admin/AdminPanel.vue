@@ -102,6 +102,9 @@
 
                     <!-- Tickets Tab -->
                     <AdminBugReports v-else-if="activeTab === 'bugs'" @updated="loadPending" />
+
+                    <!-- Reportes del chat (moderación) -->
+                    <AdminReports v-else-if="activeTab === 'reports'" />
                 </div>
             </div>
         </div>
@@ -117,6 +120,7 @@ import AdminTeamsManagement from '../../components/admin/AdminTeamsManagement.vu
 import AdminBugReports from '../../components/admin/AdminBugReports.vue';
 import AdminBattlePass from '../../components/admin/AdminBattlePass.vue';
 import AdminDashboard from '../../components/admin/AdminDashboard.vue';
+import AdminReports from '../../components/admin/AdminReports.vue';
 
 const SECTIONS = [
     { key: 'dashboard', label: 'Resumen', icon: 'chart', activeClass: 'from-cyan-600 to-cyan-700' },
@@ -124,6 +128,7 @@ const SECTIONS = [
     { key: 'teams', label: 'Equipos', icon: 'shield', activeClass: 'from-blue-600 to-blue-700' },
     { key: 'pass', label: 'Pase de Batalla', icon: 'star', activeClass: 'from-amber-500 to-yellow-600' },
     { key: 'bugs', label: 'Tickets', icon: 'flag', activeClass: 'from-blue-600 to-blue-700' },
+    { key: 'reports', label: 'Reportes', icon: 'flag', activeClass: 'from-rose-600 to-rose-700' },
 ];
 
 export default {
@@ -134,7 +139,8 @@ export default {
         AdminTeamsManagement,
         AdminBugReports,
         AdminBattlePass,
-        AdminDashboard
+        AdminDashboard,
+        AdminReports
     },
     setup() {
         const loading = ref(true);
