@@ -52,7 +52,7 @@ Ya no hace falta una Mac: el proyecto `ios/` está en el repo y el workflow `mob
 ## Bloqueantes antes de subir a las tiendas
 
 1. **Pagos (IAP)** — Apple y Google exigen su sistema de compras para contenido digital (PRO, cosméticos, pase). Hoy `src/services/checkout.js` usa MercadoPago/Stripe vía la edge function `create-checkout`: **no se puede mostrar en la app nativa**. Opción recomendada: **RevenueCat** (`@revenuecat/purchases-capacitor`) + webhook a Supabase para otorgar el plan; en web se sigue con MercadoPago/Stripe. Mientras tanto, ocultar el checkout cuando `isNative()`.
-2. ~~**Login con Google en nativo**~~ ✅ resuelto con login nativo (ID token), ver TIENDAS.md. — `signInWithOAuth` usa `redirectTo: window.location.origin`, que en la app es `https://localhost`. Hace falta deep link (`ar.com.fulvo.app://auth-callback` o App Links con `fulvo.com.ar`), agregarlo a las Redirect URLs de Supabase y escucharlo con `App.addListener('appUrlOpen')`. Mismo tema para el link de "recuperar contraseña" y verificación de email.
+2. ~~**Login con Google en nativo**~~ ✅ resuelto con login nativo (ID token, sin deep links), y los links de emails apuntan a la web pública. Ver TIENDAS.md.
 3. ~~**Sign in with Apple**~~ ✅ (iOS y web; en iOS Google sólo aparece si Apple está configurado).
 4. **Proxy de FotMob** — `src/services/fotmob.js` usa `PROXY_BASE = '/fotmob'` (relativo). En nativo eso apunta a `https://localhost/fotmob` y **se rompe**. Solución: usar URL absoluta (`https://fulvo.com.ar/fotmob`) cuando `isNative()`, o mejor mover esas llamadas a una edge function de Supabase.
 5. **Eliminar cuenta desde la app** — Apple y Google lo exigen (botón en el perfil + borrado real de datos en Supabase, y una URL web para Google Play).
