@@ -228,7 +228,7 @@ export async function isChallengeAvailable(slug) {
   // Cuenta TODA sesión empezada hoy (terminada o no): si no, se podía ver el
   // desafío, salir y reintentar con las respuestas sabidas.
   const todaySessions = (data || []).filter(r => (r?.metadata || {})?.mode === 'challenge')
-  const dailyLimit = await getDailyChallengeLimit()
+  const dailyLimit = await getDailyChallengeLimit(gameId) // 1 + intentos extra de hoy (premium.js)
   const already = todaySessions.length >= dailyLimit
   const last = pickReviewSession(todaySessions)
   const abandoned = !!(last && !last.ended_at)

@@ -4,7 +4,11 @@
  * Arriba solo el logo de FULVO. Comparación clara Gratis / Pro / Legend: qué
  * tenés a favor (✓ o el número) y qué no (—). Todo sale de la tabla `plans`
  * (fetchPlans): precio, multiplicador de XP, ayudas por día, protectores de racha
- * e insignia. El pago no cambia: confirmación → Mercado Pago (services/checkout).
+ * e insignia.
+ * Pago: en la app nativa por la tienda (services/iap → RevenueCat; Apple no permite
+ * mandar a pagar afuera, así que ahí NO hay Mercado Pago) con "Restaurar compras";
+ * en la web, confirmación → Mercado Pago (services/checkout). Mensual o anual.
+ * Precios: los locales de la tienda en la app; en la web, price_ars(_annual) de plans.
  */
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
@@ -14,6 +18,8 @@ import { startCheckout, handleReturnFromCheckout } from '../services/checkout'
 import { pushSuccessToast, pushErrorToast, pushInfoToast } from '../stores/notifications'
 import { tap } from '../services/haptics'
 import { planStyle, formatPrice } from '../services/plans-ui'
+import { iapMode, storeName, subscriptionFor, getStorePrices, buyProduct, restorePurchases, waitForServer } from '../services/iap'
+import { SUBSCRIPTIONS, formatUsd, annualSavingPct } from '../services/iap-catalog'
 
 const router = useRouter()
 const plans = ref([])
@@ -27,6 +33,62 @@ const useOtherEmail = ref(false)     // ¿paga con otra cuenta de Mercado Pago?
 const billingEmail = ref('')         // mail de MP alternativo
 const emailError = ref('')
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+// ── Tienda nativa / período ──
+const payMode = iapMode()            // 'native' | 'web' | 'soon'
+const isApp = payMode !== 'web'
+const store = storeName()
+const period = ref('monthly')        // 'monthly' | 'annual'
+const storePrices = ref({})
+const buying = ref(false)
+const restoring = ref(false)
+const saving = annualSavingPct('pro')
+// En la web, el anual existe si la tabla plans trae price_ars_annual (SQL 2026-11-28).
+const annualOnWeb = computed(() => plans.value.some(p => p.slug !== 'free' && p.price_ars_annual))
+const annualAvailable = computed(() => (isApp ? true : annualOnWeb.value))
+function usdOf(slug, per) { return SUBSCRIPTIONS.find(s => s.plan === slug && s.period === per)?.usd }
+/** Precio a mostrar para un plan en el período elegido. */
+function priceLabel(p) {
+  if (!p || p.slug === 'free') return 'Siempre'
+  if (isApp) {
+    const id = subscriptionFor(p.slug, period.value)
+    return storePrices.value[id]?.priceString || formatUsd(usdOf(p.slug, period.value))
+  }
+  if (period.value === 'annual') return p.price_ars_annual ? formatPrice({ price_ars: p.price_ars_annual }) : formatUsd(usdOf(p.slug, 'annual'))
+  return p.price_ars ? formatPrice(p) : formatUsd(usdOf(p.slug, 'monthly'))
+}
+const perLabel = computed(() => (period.value === 'annual' ? 'por año' : 'por mes'))
+function pickPeriod(v) { if (period.value !== v) tap(); period.value = v }
+
+async function buyInStore(plan) {
+  if (buying.value) return
+  if (payMode === 'soon') { pushInfoToast('Las suscripciones desde la app llegan muy pronto'); return }
+  const id = subscriptionFor(plan.slug, period.value)
+  buying.value = true
+  try {
+    const res = await buyProduct(id)
+    if (res.cancelled) return
+    if (!res.ok) { pushErrorToast('No se pudo completar la compra. No se te cobró nada.'); return }
+    pushInfoToast('¡Listo! Activando tu plan…', 3000)
+    const ok = await waitForServer(async () => (await getUserPlan(true)).plan === plan.slug)
+    invalidatePlanCache()
+    if (ok) { currentPlan.value = plan.slug; pushSuccessToast(`¡Ya sos ${plan.name}!`) }
+    else pushInfoToast('La tienda confirmó tu suscripción. Tu plan se activa en unos minutos.', 6000)
+  } finally { buying.value = false }
+}
+
+async function onRestore() {
+  if (restoring.value) return
+  tap(); restoring.value = true
+  try {
+    const r = await restorePurchases()
+    if (!r.ok) { pushErrorToast('No pudimos restaurar tus compras. Probá de nuevo'); return }
+    await waitForServer(async () => (await getUserPlan(true)).plan !== 'free', r.entitlements?.pro || r.entitlements?.legend ? 15_000 : 2_000)
+    const up = await getUserPlan(true)
+    currentPlan.value = up.plan || 'free'
+    pushSuccessToast(currentPlan.value === 'free' ? 'No encontramos suscripciones activas en tu cuenta de la tienda' : 'Compras restauradas')
+  } finally { restoring.value = false }
+}
 
 const sortedPlans = computed(() =>
   [...plans.value].sort((a, b) => a.sort_order - b.sort_order)
@@ -65,7 +127,7 @@ async function confirmCheckout() {
 
   checkoutLoading.value = plan.slug
   try {
-    await startCheckout(plan.slug, 'mercadopago', payerEmail)
+    await startCheckout(plan.slug, 'mercadopago', payerEmail, period.value)
   } catch (e) {
     pushErrorToast(e.message || 'Error al iniciar el pago')
     checkoutLoading.value = null
@@ -103,9 +165,9 @@ const ROWS = [
 const cta = computed(() => {
   const p = selectedPlan.value
   if (!p) return null
-  if (p.slug === currentPlan.value) return { label: 'ES TU PLAN', sub: p.slug === 'free' ? 'Jugás igual todos los juegos del día' : `${formatPrice(p)} por mes`, kind: 'mine' }
+  if (p.slug === currentPlan.value) return { label: 'ES TU PLAN', sub: p.slug === 'free' ? 'Jugás igual todos los juegos del día' : `${priceLabel(p)} ${perLabel.value}`, kind: 'mine' }
   if (p.slug === 'free') return { label: 'SEGUIR GRATIS', sub: 'Jugás igual todos los juegos del día', kind: 'free' }
-  return { label: `HACETE ${p.name.toUpperCase()}`, sub: `${formatPrice(p)} por mes`, kind: 'buy' }
+  return { label: `HACETE ${p.name.toUpperCase()}`, sub: `${priceLabel(p)} ${perLabel.value}`, kind: 'buy' }
 })
 function pickPlan(slug) { if (selectedSlug.value !== slug) tap(); selectedSlug.value = slug }
 function onCta() {
@@ -113,11 +175,20 @@ function onCta() {
   if (!c || c.kind === 'mine') return
   tap()
   if (c.kind === 'free') { router.push('/'); return }
+  if (isApp) {
+    if (!getAuthUser()?.id) { router.push('/login'); return }
+    buyInStore(selectedPlan.value)
+    return
+  }
   askSubscribe(selectedPlan.value)
 }
 function close() { tap(); if (window.history.length > 1) router.back(); else router.push('/tienda') }
 
-const FAQ = [
+const FAQ = isApp ? [
+  { q: '¿Puedo cancelar en cualquier momento?', a: `Sí. Cancelás desde los ajustes de tu cuenta de ${store} (Suscripciones). Seguís con el plan hasta el final del período pagado.` },
+  { q: '¿Cómo se procesan los pagos?', a: `Los cobra ${store} con el medio de pago de tu cuenta. FULVO nunca ve los datos de tu tarjeta.` },
+  { q: '¿Cambié de celular, cómo recupero mi plan?', a: 'Iniciá sesión con tu misma cuenta de FULVO y tocá "Restaurar compras" abajo de todo.' },
+] : [
   { q: '¿Puedo cancelar en cualquier momento?', a: 'Sí, podés cancelar tu suscripción cuando quieras desde Mercado Pago. No hay contratos ni permanencia mínima.' },
   { q: '¿Cómo se procesan los pagos?', a: 'Los pagos se procesan de forma segura a través de Mercado Pago. Podés pagar con tarjeta de crédito, débito, dinero en cuenta o efectivo.' },
   { q: '¿Qué pasa con mis power-ups si cancelo?', a: 'Si cancelás, tu plan vuelve a Free al final del período pagado. Los power-ups no usados se pierden, pero conservás todo tu progreso, XP y logros.' },
@@ -143,6 +214,9 @@ onMounted(async () => {
   const [allPlans, userPlan] = await Promise.all([fetchPlans(), getUserPlan()])
   plans.value = allPlans
   currentPlan.value = userPlan.plan || 'free'
+  if (payMode === 'native') {
+    getStorePrices(SUBSCRIPTIONS.map(s => subscriptionFor(s.plan, s.period))).then(v => { storePrices.value = v }).catch(() => {})
+  }
   // Arranca elegido el plan que te conviene mirar: Pro si sos Gratis, el tuyo si ya pagás.
   if (currentPlan.value !== 'free' && allPlans.some(p => p.slug === currentPlan.value)) selectedSlug.value = currentPlan.value
   else if (!allPlans.some(p => p.slug === 'pro') && allPlans.length) selectedSlug.value = allPlans[allPlans.length - 1].slug
@@ -173,6 +247,14 @@ onMounted(async () => {
       <p class="m-0 mt-1.5 text-sm leading-[1.35] text-slate-300">Más XP en cada partida, más ayudas y todos los premios Platea del Abono.</p>
     </div>
 
+    <!-- Mensual / anual -->
+    <div v-if="!loading && annualAvailable" role="radiogroup" aria-label="Período" class="pm-per">
+      <button type="button" role="radio" :aria-checked="period === 'monthly'" :class="{ on: period === 'monthly' }" @click="pickPeriod('monthly')">Mensual</button>
+      <button type="button" role="radio" :aria-checked="period === 'annual'" :class="{ on: period === 'annual' }" @click="pickPeriod('annual')">
+        Anual <span class="pm-save">-{{ saving }}%</span>
+      </button>
+    </div>
+
     <!-- Comparación -->
     <section aria-label="Comparación de planes" class="relative mt-6">
       <div v-if="loading" class="h-[360px] rounded-2xl bg-white/5 animate-pulse"></div>
@@ -181,14 +263,14 @@ onMounted(async () => {
         <div role="radiogroup" aria-label="Elegí tu plan" class="pm-grid" :style="{ gridTemplateColumns: `1.25fr repeat(${sortedPlans.length}, minmax(0, 1fr))` }">
           <span></span>
           <button v-for="p in sortedPlans" :key="p.slug" type="button" role="radio" :aria-checked="selectedSlug === p.slug"
-            :aria-label="`${planLabel(p)}${p.slug === 'pro' ? ', recomendado' : ''}, ${p.price_ars ? formatPrice(p) + ' por mes' : 'sin costo'}${p.slug === currentPlan ? ', es tu plan' : ''}`"
+            :aria-label="`${planLabel(p)}${p.slug === 'pro' ? ', recomendado' : ''}, ${p.slug !== 'free' ? priceLabel(p) + ' ' + perLabel : 'sin costo'}${p.slug === currentPlan ? ', es tu plan' : ''}`"
             class="pm-head" :style="selectedSlug === p.slug ? { background: `rgba(${colorOf(p.slug).rgb},0.2)`, boxShadow: `inset 0 2px 0 rgba(${colorOf(p.slug).rgb},0.9)` } : null"
             @click="pickPlan(p.slug)">
             <span v-if="p.slug === currentPlan" class="pm-flag" style="background: #22c55e; color: #052e16">TU PLAN</span>
             <span v-else-if="p.slug === 'pro'" class="pm-flag" style="background: linear-gradient(90deg, #d946ef, #8b5cf6); color: #fff">RECOMENDADO</span>
             <span class="font-bug font-extrabold italic text-[22px] leading-none" :style="{ color: colorOf(p.slug).c }">{{ planLabel(p) }}</span>
-            <span class="font-bug font-extrabold text-[15px] leading-[1.1]">{{ p.price_ars ? formatPrice(p) : 'Siempre' }}</span>
-            <span class="text-[10px] text-slate-400">{{ p.price_ars ? 'por mes' : 'sin costo' }}</span>
+            <span class="font-bug font-extrabold text-[15px] leading-[1.1]">{{ priceLabel(p) }}</span>
+            <span class="text-[10px] text-slate-400">{{ p.slug !== 'free' ? perLabel : 'sin costo' }}</span>
           </button>
         </div>
         <div v-for="(row, ri) in ROWS" :key="row.label" class="pm-grid border-t border-white/[0.07]" :style="{ gridTemplateColumns: `1.25fr repeat(${sortedPlans.length}, minmax(0, 1fr))` }">
@@ -210,12 +292,19 @@ onMounted(async () => {
 
     <!-- Acción -->
     <div v-if="!loading && cta" class="relative mt-6 flex flex-col items-center gap-2.5">
-      <button type="button" class="pm-cta" :class="'is-' + cta.kind" :disabled="cta.kind === 'mine'" @click="onCta">
-        <span class="text-2xl leading-none">{{ cta.label }}</span>
+      <button type="button" class="pm-cta" :class="'is-' + cta.kind" :disabled="cta.kind === 'mine' || buying" @click="onCta">
+        <span v-if="buying" class="w-5 h-5 border-2 border-current border-t-transparent rounded-full animate-spin" aria-hidden="true"></span>
+        <span v-else class="text-2xl leading-none">{{ cta.label }}</span>
         <span class="text-[13px] not-italic tracking-[0.3px] opacity-80">{{ cta.sub }}</span>
       </button>
       <span class="text-[13px] font-bold text-slate-200">Cancelá cuando quieras.</span>
-      <span class="px-2 text-[11px] leading-[1.4] text-slate-500 text-center">Se renueva solo cada mes y se paga con Mercado Pago (tarjeta, débito, dinero en cuenta o efectivo). Lo que ya ganaste queda en tu vestuario.</span>
+      <span v-if="isApp" class="px-2 text-[11px] leading-[1.4] text-slate-500 text-center">
+        Suscripción con renovación automática {{ period === 'annual' ? 'cada año' : 'cada mes' }}. El cobro lo hace {{ store }} al confirmar la compra y se renueva salvo que la canceles al menos 24 h antes del fin del período, desde los ajustes de tu cuenta de {{ store }}. Lo que ya ganaste queda en tu vestuario.
+      </span>
+      <span v-else class="px-2 text-[11px] leading-[1.4] text-slate-500 text-center">Se renueva solo {{ period === 'annual' ? 'cada año' : 'cada mes' }} y se paga con Mercado Pago (tarjeta, débito, dinero en cuenta o efectivo). Lo que ya ganaste queda en tu vestuario.</span>
+      <button v-if="isApp" type="button" class="min-h-[44px] px-3 text-[13px] font-semibold text-slate-300 underline underline-offset-2" :disabled="restoring" @click="onRestore">
+        {{ restoring ? 'Revisando…' : 'Restaurar compras' }}
+      </button>
       <span class="flex gap-1 text-xs">
         <RouterLink to="/terminos" class="min-h-[32px] px-1.5 flex items-center text-slate-400">Términos</RouterLink>
         <RouterLink to="/privacidad" class="min-h-[32px] px-1.5 flex items-center text-slate-400">Privacidad</RouterLink>
@@ -259,8 +348,8 @@ onMounted(async () => {
                 <div>
                   <div class="font-display font-bold text-white text-lg leading-tight">Plan {{ confirmPlan.name }}</div>
                   <div class="flex items-end gap-1">
-                    <span class="text-2xl font-extrabold text-white">{{ formatPrice(confirmPlan) }}</span>
-                    <span class="text-slate-400 text-xs mb-1">ARS / mes</span>
+                    <span class="text-2xl font-extrabold text-white">{{ priceLabel(confirmPlan) }}</span>
+                    <span class="text-slate-400 text-xs mb-1">ARS / {{ period === 'annual' ? 'año' : 'mes' }}</span>
                   </div>
                 </div>
               </div>
@@ -341,6 +430,11 @@ onMounted(async () => {
 .pm-beam { animation: pmbeam 4s ease-in-out infinite; }
 @keyframes pmbeam { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }
 .pm-grid { display: grid; }
+.pm-per { position: relative; margin: 20px auto 0; width: max-content; display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); }
+.pm-per button { min-height: 40px; min-width: 120px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: #94a3b8; font-weight: 800; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; transition: background-color 0.2s, color 0.2s; }
+.pm-per button.on { background: linear-gradient(180deg, #ffffff, #e2e8f0); color: #0f172a; }
+.pm-save { padding: 1px 6px; border-radius: 6px; background: #16a34a; color: #fff; font-family: var(--font-bug); font-size: 12px; letter-spacing: 0.3px; }
+@media (prefers-reduced-motion: reduce) { .pm-per button { transition: none; } }
 .pm-head {
   position: relative; min-height: 76px; box-sizing: border-box; padding: 12px 2px 8px; border: 0; border-radius: 14px 14px 0 0; background: transparent;
   color: #f1f5f9; font-family: inherit; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;

@@ -3,19 +3,28 @@
  * TIENDA (diseño V4 · V4Tienda.dc.html) — 1ª pestaña.
  *  Destacado: oferta del día + ofertas de hoy (rotan a las 00:00) + Balones + PRO.
  *  Cosméticos: todo el vestuario en venta.
- *  Balones: la moneda dorada (las recargas todavía no existen → "próximamente").
+ *  Balones: los 5 packs (mejor valor marcado), Pack de inicio y Platea suelta.
  *
  * Catálogo, precios y compra salen de services/shop (get_shop / purchase_shop_item).
- * La rotación diaria es de la UI: un orden fijo por día sobre el catálogo real
- * (mismo día = mismas ofertas para todos). No hay descuentos inventados.
+ * Oferta del día: la elige el SERVIDOR (get_daily_offer, misma pieza para todos, 35 % off)
+ * y se compra con purchase_daily_offer (precio recalculado allá). Sin ese SQL aplicado,
+ * vuelve a la rotación de la UI a precio normal (sin descuentos inventados).
+ * Compras con plata real: components/shop/purchase-flow (tienda en la app, Mercado Pago en web).
  * Fichas = moneda blanda (se gana jugando) · Balón de Oro = moneda dura.
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { getShop, purchaseItem, PURCHASE_ERRORS } from '../services/shop'
+import { getShop, purchaseItem, PURCHASE_ERRORS, getDailyOffer, purchaseDailyOffer } from '../services/shop'
+import { iapMode, restorePurchases } from '../services/iap'
+import { formatUsd, SUBSCRIPTIONS } from '../services/iap-catalog'
+import { handleReturnFromCheckout } from '../services/checkout'
+import BalonesPacks from '../components/shop/BalonesPacks.vue'
+import StarterPackCard from '../components/shop/StarterPackCard.vue'
+import PlateaCard from '../components/shop/PlateaCard.vue'
+import BuyBalonesSheet from '../components/shop/BuyBalonesSheet.vue'
 import { checkCosmeticUnlocks } from '../services/cosmetics'
 import { fetchPlans, getUserPlan } from '../services/premium'
-import { pushSuccessToast, pushErrorToast } from '../stores/notifications'
+import { pushSuccessToast, pushErrorToast, pushInfoToast } from '../stores/notifications'
 import { shellState, loadShellStats } from '../components/shell/shell-state'
 import { tap, success, error as hapticError } from '../services/haptics'
 import ShopOfferCard from '../components/shop/ShopOfferCard.vue'
@@ -31,6 +40,10 @@ const plans = ref([])
 const myPlan = ref('free')
 const buying = ref(false)
 const confirm = ref(null) // { item, currency, price }
+const serverOffer = ref(null) // get_daily_offer (null = SQL sin aplicar → rotación de la UI)
+const payMode = iapMode()
+const restoring = ref(false)
+const buyNeed = ref(0)   // > 0 = hoja de Balones abierta
 
 const nf = (n) => new Intl.NumberFormat('es-AR').format(n || 0)
 const wallet = computed(() => ({ fichas: shellState.stats.fichas || 0, balones: shellState.stats.balones || 0 }))
@@ -52,12 +65,19 @@ const rotation = computed(() => {
   const notOwned = all.filter(i => !i.owned)
   const pool = shuffle(notOwned.length >= 5 ? notOwned : all, dayKey.value)
   const featPool = pool.filter(i => i.featured)
-  const daily = featPool[0] || pool[0] || null
-  return { daily, today: pool.filter(i => i !== daily).slice(0, 4) }
+  const so = serverOffer.value
+  const base = so ? all.find(i => i.id === so.id) : null
+  // Oferta del servidor: misma pieza para todos con su precio con descuento (lo cobra el servidor).
+  const daily = base
+    ? { ...base, owned: !!(base.owned || so.owned), price_fichas: so.offer_fichas, price_balones: so.offer_balones,
+        _offer: true, _origFichas: so.price_fichas, _origBalones: so.price_balones, _discount: so.discount || 35 }
+    : (featPool[0] || pool[0] || null)
+  return { daily, today: pool.filter(i => i.id !== daily?.id).slice(0, 4) }
 })
 const resetIn = computed(() => {
   const d = new Date(now.value); const mid = new Date(d); mid.setHours(24, 0, 0, 0)
-  const mins = Math.max(0, Math.floor((mid - d) / 60000))
+  const end = serverOffer.value?.ends_at ? Date.parse(serverOffer.value.ends_at) : mid.getTime()
+  const mins = Math.max(0, Math.floor((end - d.getTime()) / 60000))
   return { text: `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`, h: Math.floor(mins / 60), m: mins % 60 }
 })
 const catalog = computed(() => items.value.slice().sort((a, b) => (a.owned - b.owned) || ((b.featured ? 1 : 0) - (a.featured ? 1 : 0))))
@@ -68,11 +88,13 @@ const dailyR = computed(() => daily.value ? pieceRarity(daily.value.rarity) : nu
 const pro = computed(() => plans.value.find(p => p.slug === 'pro') || null)
 const proLine = computed(() => {
   const p = pro.value
-  if (!p) return 'Más XP, más ayudas y la Platea del Abono'
+  const fromUsd = formatUsd(SUBSCRIPTIONS.find(s => s.plan === 'pro' && s.period === 'monthly').usd)
+  if (!p) return `Desde ${fromUsd}/mes · más XP, ayudas y la Platea del Abono`
   const parts = []
   if (p.xp_multiplier > 1) parts.push(`XP ×${String(Number(p.xp_multiplier)).replace('.', ',')}`)
   if (p.daily_powerups) parts.push(`${p.daily_powerups} ayudas por día`)
   parts.push('Platea del Abono')
+  if (payMode !== 'native') parts.unshift(`Desde ${fromUsd}/mes`)
   return parts.join(' · ')
 })
 
@@ -94,7 +116,7 @@ async function doBuy() {
   if (!canAfford(item, currency)) { hapticError(); pushErrorToast(currency === 'fichas' ? 'No te alcanzan las Fichas' : 'No te alcanzan los Balones'); return }
   buying.value = true
   try {
-    const res = await purchaseItem(item.id, currency)
+    const res = item._offer ? await purchaseDailyOffer(currency) : await purchaseItem(item.id, currency)
     if (res.ok) {
       success()
       pushSuccessToast(`¡Desbloqueaste "${item.name}"!`)
@@ -113,7 +135,8 @@ async function doBuy() {
 async function load(withSpinner = true) {
   if (withSpinner) loading.value = true
   try {
-    const [s, pl, me] = await Promise.all([getShop(), fetchPlans().catch(() => []), getUserPlan().catch(() => null)])
+    const [s, pl, me, off] = await Promise.all([getShop(), fetchPlans().catch(() => []), getUserPlan().catch(() => null), getDailyOffer().catch(() => null)])
+    serverOffer.value = off && off.id ? off : null
     items.value = s || []
     plans.value = pl || []
     myPlan.value = me?.plan || 'free'
@@ -123,7 +146,26 @@ async function load(withSpinner = true) {
 }
 function pickSeg(k) { if (seg.value !== k) tap(); seg.value = k }
 
-onMounted(() => {
+// Apple exige "Restaurar compras" visible donde se vende.
+async function onRestore() {
+  if (restoring.value) return
+  tap(); restoring.value = true
+  try {
+    const r = await restorePurchases()
+    if (r.ok) { pushSuccessToast('Listo: revisamos tus compras en la tienda'); await loadShellStats(true) }
+    else pushErrorToast('No pudimos restaurar tus compras. Probá de nuevo')
+  } finally { restoring.value = false }
+}
+
+onMounted(async () => {
+  // Vuelta de Mercado Pago (compras sueltas en la web)
+  try {
+    const ret = await handleReturnFromCheckout()
+    if (ret?.status === 'success') { pushSuccessToast('¡Pago aprobado! Tus Balones se acreditan en unos segundos.'); seg.value = 'balones'; setTimeout(() => loadShellStats(true), 4000) }
+    else if (ret?.status === 'pending') pushInfoToast('Tu pago está pendiente: te lo acreditamos apenas se apruebe.', 6000)
+    else if (ret?.status === 'cancelled') pushInfoToast('Pago cancelado')
+    if (ret) window.history.replaceState({}, '', '/tienda')
+  } catch { /* sin retorno */ }
   load(); loadShellStats().catch(() => {})
   clock = setInterval(() => { now.value = Date.now() }, 30000)
 })
@@ -152,6 +194,7 @@ onUnmounted(() => clearInterval(clock))
       <template v-else-if="seg === 'destacado'">
         <p v-if="!items.length" class="py-10 text-center text-sm text-slate-400">La tienda está vacía por ahora. ¡Volvé pronto!</p>
         <template v-else>
+          <StarterPackCard @bought="load(false)" />
           <section v-if="daily" aria-label="Oferta del día" class="td-daily">
             <span class="td-shine" aria-hidden="true"></span>
             <span class="relative w-[98px] h-[98px] shrink-0 flex items-center justify-center">
@@ -172,8 +215,14 @@ onUnmounted(() => clearInterval(clock))
                 <span class="text-[11px] font-extrabold tracking-[0.6px] uppercase" :style="{ color: dailyR.c }">{{ dailyR.label }}<template v-if="daily.premium_only"> · PRO</template></span>
               </span>
               <span class="flex items-center justify-between gap-2">
-                <span v-if="daily.price_fichas != null" class="flex items-center gap-1 font-bug font-extrabold text-[22px] text-emerald-200"><CurrencyIcon type="fichas" :size="20" />{{ nf(daily.price_fichas) }}</span>
-                <span v-else-if="daily.price_balones != null" class="flex items-center gap-1 font-bug font-extrabold text-[22px] text-amber-200"><CurrencyIcon type="balones" :size="20" />{{ nf(daily.price_balones) }}</span>
+                <span class="flex flex-col leading-none">
+                  <span v-if="daily._offer" class="flex items-center gap-1.5 text-xs text-slate-400">
+                    <s>{{ nf(daily.price_fichas != null ? daily._origFichas : daily._origBalones) }}</s>
+                    <span class="td-off">-{{ daily._discount }}%</span>
+                  </span>
+                  <span v-if="daily.price_fichas != null" class="flex items-center gap-1 font-bug font-extrabold text-[22px] text-emerald-200"><CurrencyIcon type="fichas" :size="20" />{{ nf(daily.price_fichas) }}</span>
+                  <span v-else-if="daily.price_balones != null" class="flex items-center gap-1 font-bug font-extrabold text-[22px] text-amber-200"><CurrencyIcon type="balones" :size="20" />{{ nf(daily.price_balones) }}</span>
+                </span>
                 <button v-if="!daily.owned" type="button" class="td-buy" @click="askBuy(daily)">COMPRAR</button>
                 <span v-else class="font-bug font-extrabold text-base text-emerald-400">LA TENÉS</span>
               </span>
@@ -196,9 +245,9 @@ onUnmounted(() => clearInterval(clock))
             <span class="flex items-center"><CurrencyIcon v-for="n in 3" :key="n" type="balones" :size="30" :class="n > 1 ? '-ml-3' : ''" class="drop-shadow-[0_3px_4px_rgba(0,0,0,0.5)]" /></span>
             <span class="flex-1 min-w-0 flex flex-col text-left">
               <strong class="text-sm">Recargas de Balones</strong>
-              <span class="text-xs text-slate-400">Muy pronto vas a poder comprarlos acá.</span>
+              <span class="text-xs text-slate-400">Desde 80 hasta 6.500 Balones, con bonus en los grandes.</span>
             </span>
-            <span class="td-soon-tag">PRONTO</span>
+            <span class="td-soon-tag">VER</span>
           </button>
         </template>
       </template>
@@ -229,15 +278,13 @@ onUnmounted(() => clearInterval(clock))
             <span class="text-xs text-slate-400">Tu saldo</span>
           </span>
         </div>
-        <div class="td-soon is-static">
-          <span class="flex items-center"><CurrencyIcon v-for="n in 3" :key="n" type="balones" :size="34" :class="n > 1 ? '-ml-4' : ''" class="drop-shadow-[0_3px_4px_rgba(0,0,0,0.5)]" /></span>
-          <span class="flex-1 min-w-0 flex flex-col text-left">
-            <strong class="text-[15px]">Recargas de Balones</strong>
-            <span class="text-xs text-slate-400">Todavía no están a la venta. Te avisamos cuando lleguen.</span>
-          </span>
-          <span class="td-soon-tag">PRONTO</span>
-        </div>
-        <p class="m-0 text-xs text-slate-500 text-center">Los Balones no vencen.</p>
+        <StarterPackCard @bought="load(false)" />
+        <div class="mt-1"><BalonesPacks /></div>
+        <PlateaCard v-if="myPlan === 'free'" />
+        <p class="m-0 text-xs text-slate-500 text-center">Los Balones no vencen. Se usan para cosméticos, ofertas del día e intentos extra.</p>
+        <button v-if="payMode === 'native'" type="button" class="td-restore" :disabled="restoring" @click="onRestore">
+          {{ restoring ? 'Revisando…' : 'Restaurar compras' }}
+        </button>
       </template>
 
       <!-- PRO -->
@@ -252,6 +299,8 @@ onUnmounted(() => clearInterval(clock))
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
       </RouterLink>
     </div>
+
+    <BuyBalonesSheet :open="buyNeed > 0" :need="buyNeed" reason="Recargá y volvé por tu pieza." @close="buyNeed = 0" />
 
     <!-- Confirmación de compra -->
     <Teleport to="body">
@@ -278,6 +327,11 @@ onUnmounted(() => clearInterval(clock))
               <p class="m-0 mt-1 text-xs" :class="canAfford(confirm.item, confirm.currency) ? 'text-slate-500' : 'text-rose-300'">
                 Tenés {{ nf(confirm.currency === 'fichas' ? wallet.fichas : wallet.balones) }} {{ confirm.currency === 'fichas' ? 'Fichas' : 'Balones' }}
               </p>
+              <p v-if="confirm.item._offer" class="m-0 mt-1 text-xs font-bold text-amber-300">Oferta del día · {{ confirm.item._discount }}% off</p>
+              <button v-if="confirm.currency === 'balones' && !canAfford(confirm.item, confirm.currency)" type="button"
+                class="mt-2 min-h-[44px] px-3 text-sm font-bold text-amber-300 underline underline-offset-2" @click="buyNeed = priceOf(confirm.item, 'balones'); confirm = null">
+                Recargar Balones
+              </button>
               <div class="mt-5 flex gap-2.5">
                 <button type="button" class="flex-1 min-h-[48px] rounded-xl border border-white/15 text-white text-sm font-semibold" @click="confirm = null">Cancelar</button>
                 <button type="button" class="flex-1 min-h-[48px] rounded-xl text-sm font-extrabold disabled:opacity-60 flex items-center justify-center gap-2"
@@ -313,6 +367,8 @@ onUnmounted(() => clearInterval(clock))
   color: #1c1206; font-family: var(--font-bug); font-weight: 800; font-style: italic; font-size: 19px; letter-spacing: 0.5px; cursor: pointer;
 }
 .td-buy:active { transform: translateY(1px); }
+.td-off { padding: 1px 5px; border-radius: 5px; background: #dc2626; color: #fff; font-family: var(--font-bug); font-weight: 800; font-size: 12px; }
+.td-restore { align-self: center; min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: #94a3b8; font-size: 13px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .td-soon {
   min-height: 72px; box-sizing: border-box; padding: 12px 14px; border-radius: 18px; border: 1px solid rgba(251, 191, 36, 0.3);
   background: linear-gradient(180deg, rgba(251, 191, 36, 0.12), rgba(251, 191, 36, 0.02)); color: #f1f5f9; display: flex; align-items: center; gap: 12px;

@@ -13,6 +13,7 @@
 //    así un payload falso no puede activar nada.
 //
 // Requiere aplicar antes supabase/pendientes/2026-11-24-09-webhook-idempotencia.sql.
+// Compras sueltas de la web (tópico 'payment'): además 2026-11-28-monetizacion.sql.
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -357,7 +358,46 @@ async function handleMercadoPagoWebhook(req: Request) {
       } else {
         console.log(`MP authorized_payment ${dataId} status ${payStatus}: sin acción (MP reintenta el cobro)`)
       }
+    } else if (type === 'payment') {
+      // Compras sueltas de la web (packs de Balones, pack de inicio, Platea): Checkout Pro.
+      // Los cobros de suscripciones también llegan como 'payment' pero su
+      // external_reference no trae product_id → se ignoran acá.
+      await grantMercadoPagoPayment(dataId)
     }
-    // otros tópicos (payment suelto, etc.): no se usan
+    // otros tópicos: no se usan
   })
+}
+
+/**
+ * Pago único aprobado → iap_grant_product (supabase/pendientes/2026-11-28-monetizacion.sql).
+ * Se re-consulta el pago en la API de MP y se valida el monto contra iap_products.price_ars:
+ * un payload falso o un pago por menos no acredita nada. Idempotente por id de pago.
+ */
+async function grantMercadoPagoPayment(paymentId: string) {
+  const pay = await mpGet(`v1/payments/${paymentId}`)
+  const ref = parseRef(pay.external_reference) as { user_id?: string; product_id?: string }
+  if (!ref.product_id) return
+  if (!ref.user_id) throw new Error(`MP payment ${paymentId} sin user_id`)
+  if (pay.status === 'refunded' || pay.status === 'charged_back') {
+    const { error } = await admin().rpc('iap_refund_grant', { p_transaction_id: `mp:${paymentId}` })
+    if (error) throw new Error(`iap_refund_grant: ${error.message}`)
+    return
+  }
+  if (pay.status !== 'approved') {
+    console.log(`MP payment ${paymentId} status ${pay.status}: sin acción`)
+    return
+  }
+  const { data: prod } = await admin().from('iap_products').select('price_ars, kind').eq('product_id', ref.product_id).maybeSingle()
+  if (!prod?.price_ars || prod.kind === 'subscription') throw new Error(`producto web inválido ${ref.product_id}`)
+  const paid = Math.round(Number(pay.transaction_amount || 0) * 100)
+  if (pay.currency_id !== 'ARS' || paid < prod.price_ars) {
+    console.error(`MP payment ${paymentId}: monto ${pay.transaction_amount} ${pay.currency_id} < ${prod.price_ars / 100} ARS`)
+    return   // no se acredita; queda registrado en el log para revisar a mano
+  }
+  const { data, error } = await admin().rpc('iap_grant_product', {
+    p_uid: ref.user_id, p_product_id: ref.product_id, p_transaction_id: `mp:${paymentId}`, p_source: 'mercadopago',
+    p_meta: { amount: pay.transaction_amount, currency: pay.currency_id },
+  })
+  if (error) throw new Error(`iap_grant_product: ${error.message}`)
+  if (data && data.ok === false) throw new Error(`iap_grant_product: ${data.error}`)
 }

@@ -724,6 +724,9 @@ option:disabled { color: #64748b; }
 .frm-laurel { background: linear-gradient(135deg, #fde68a, #b45309); }
 .avf-laurel { position: absolute; inset: -14px; width: calc(100% + 28px); height: calc(100% + 28px); }
 /* legendaria */
+/* exclusivo · Pack de inicio: verde de cancha + dorado de estreno, con un destello que gira */
+.frm-debut { background: conic-gradient(from 200deg, #065f46, #10b981 18%, #a7f3d0 30%, #fde68a 42%, #f59e0b 52%, #fde68a 62%, #10b981 78%, #065f46); box-shadow: 0 0 0 2px #fef3c7 inset, 0 0 18px rgba(16,185,129,.45); }
+.frm-debut::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 78%, rgba(255,255,255,.9) 84%, transparent 90%); animation: vst-spin 3.6s linear infinite; }
 .frm-estrellas { background: linear-gradient(135deg, #fff7cc, #fbbf24 40%, #b45309); box-shadow: 0 0 24px rgba(251,191,36,.55); }
 .avf-orb { position: absolute; inset: -16px; animation: vst-spin 8s linear infinite; }
 .avf-orb i { position: absolute; left: 50%; top: 0; width: 14px; height: 14px; margin-left: -7px; background: #fde047; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); filter: drop-shadow(0 0 4px #fbbf24); transform-origin: 7px 70px; }
