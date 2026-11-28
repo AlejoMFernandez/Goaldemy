@@ -5,8 +5,10 @@
  *  - Mensajes agrupados por día; las tarjetas de juego (resultado / reto) se
  *    dibujan desde el texto del mensaje (services/chat-cards.js).
  *  - (+) abre "tus juegos de hoy" para MANDAR RESULTADO o RETAR A ESTE JUEGO.
- *  - Silenciar / Bloquear / Reportar: todavía no hay servidor → se muestran
- *    deshabilitados con "Próximamente" (CHAT_SAFETY_ENABLED).
+ *  - Moderación (services/moderation.js): Bloquear / Desbloquear y Reportar
+ *    usuario en el menú ⋯; tocar un mensaje del otro muestra "Reportar mensaje".
+ *    Si el SQL de moderación no está aplicado → "Próximamente".
+ *    Silenciar sigue en "Próximamente" (CHAT_SAFETY_ENABLED).
  * La lógica de mensajes (optimista + realtime + leídos) es la de siempre.
  */
 import { subscribeToAuthStateChanges } from '../../services/auth'
@@ -27,8 +29,10 @@ import { shellState } from '../../components/shell/shell-state'
 import UserAvatar from '../../components/common/UserAvatar.vue'
 import ChatCard from '../../components/social/ChatCard.vue'
 import ChatShareSheet from '../../components/social/ChatShareSheet.vue'
+import ReportSheet from '../../components/social/ReportSheet.vue'
+import { isModerationAvailable, isBlockedSync, blockUser, unblockUser, MASKED_NOTICE } from '../../services/moderation'
 
-// Silenciar / bloquear / reportar necesitan servidor (ver informe del PR).
+// Silenciar todavía no tiene servidor.
 const CHAT_SAFETY_ENABLED = false
 
 let unsubscribeAuth = () => {}
@@ -36,7 +40,7 @@ let unsubscribeDM = () => {}
 
 export default {
   name: 'DirectChat',
-  components: { UserAvatar, ChatCard, ChatShareSheet },
+  components: { UserAvatar, ChatCard, ChatShareSheet, ReportSheet },
   data() {
     return {
       user: { id: null, email: null },
@@ -51,6 +55,12 @@ export default {
       menuOpen: false,
       accepting: null,
       CHAT_SAFETY_ENABLED,
+      modAvailable: false,
+      peerBlocked: false,
+      blockBusy: false,
+      blockConfirmOpen: false,
+      selectedMsgId: null,
+      report: { open: false, messageId: null, preview: '' },
       isLg: typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 1024px)').matches,
       _loadingChat: false,
       _lastPeerId: null,
@@ -97,8 +107,55 @@ export default {
       this.preferReto = !!reto
       this.sheetOpen = !this.sheetOpen
     },
-    closeOverlays() { this.sheetOpen = false; this.menuOpen = false },
+    closeOverlays() { this.sheetOpen = false; this.menuOpen = false; this.blockConfirmOpen = false; this.selectedMsgId = null },
     onKey(e) { if (e.key === 'Escape') this.closeOverlays() },
+    // ─── Moderación ───
+    async refreshModeration() {
+      try { this.modAvailable = await isModerationAvailable() } catch { this.modAvailable = false }
+      this.peerBlocked = this.modAvailable && isBlockedSync(this.peer.id)
+    },
+    selectMsg(m) {
+      if (!this.modAvailable || m.optimistic) return
+      tap()
+      this.selectedMsgId = this.selectedMsgId === m.id ? null : m.id
+    },
+    openReport(m = null) {
+      tap()
+      this.menuOpen = false
+      this.selectedMsgId = null
+      this.report = { open: true, messageId: m?.id || null, preview: m?.content || '' }
+    },
+    onReported({ blocked }) {
+      if (blocked) {
+        this.peerBlocked = true
+        this.messages = this.messages.filter(m => this.isOwn(m))
+      }
+    },
+    askBlock() { tap(); this.menuOpen = false; this.blockConfirmOpen = true },
+    async doBlock() {
+      if (this.blockBusy) return
+      this.blockBusy = true
+      const res = await blockUser(this.peer.id)
+      this.blockBusy = false
+      this.blockConfirmOpen = false
+      if (!res.ok) { pushErrorToast('No pudimos bloquearlo. Probá de nuevo.'); return }
+      hapticSuccess()
+      this.peerBlocked = true
+      this.messages = this.messages.filter(m => this.isOwn(m))
+      pushInfoToast(`Bloqueaste a ${this.peerFirst}. Lo podés desbloquear desde Ajustes.`)
+    },
+    async doUnblock() {
+      if (this.blockBusy) return
+      tap()
+      this.menuOpen = false
+      this.blockBusy = true
+      const res = await unblockUser(this.peer.id)
+      this.blockBusy = false
+      if (!res.ok) { pushErrorToast('No pudimos desbloquearlo. Probá de nuevo.'); return }
+      this.peerBlocked = false
+      this._lastPeerId = null
+      await this._doLoadChat(this.peer.id)
+    },
     scrollToEnd() {
       this.$nextTick(() => { const el = this.$refs.chatContainer; if (el) el.scrollTop = el.scrollHeight })
     },
@@ -117,8 +174,14 @@ export default {
       this.messages.push(temp)
       this.scrollToEnd()
       try {
-        await sendDirectMessage(this.peer.id, text)
-        // Se reconcilia con el INSERT de realtime (reemplaza al optimista).
+        const res = await sendDirectMessage(this.peer.id, text)
+        // Reemplaza al optimista con la fila real (el servidor puede haber tapado palabras).
+        const idx = this.messages.findIndex(m => m.id === temp.id)
+        if (res?.row && idx !== -1) {
+          if (this.messages.some(m => m.id === res.row.id)) this.messages.splice(idx, 1)
+          else this.messages.splice(idx, 1, { ...res.row })
+        }
+        if (res?.masked) pushInfoToast(MASKED_NOTICE)
       } catch (e) {
         const idx = this.messages.findIndex(m => m.id === temp.id)
         if (idx !== -1) this.messages[idx].failed = true
@@ -188,6 +251,7 @@ export default {
       shellState.embeddedChatPeer = peerId // el dock global no tira toast de este chat
       this.peerCos = {}; this.peerLevel = null
       await this.loadPeerProfile(peerId)
+      await this.refreshModeration()
       await this.loadConversation(peerId)
       this.attachRealtime(peerId)
       this._loadingChat = false
@@ -205,6 +269,7 @@ export default {
           const a = row.sender_id, b = row.recipient_id
           const ok = (a === this.user.id && b === peerId) || (a === peerId && b === this.user.id)
           if (!ok) return
+          if (this.messages.some(m => m.id === row.id)) return
           if (row.sender_id === this.user.id && row.recipient_id === peerId) {
             const idx = this.messages.findIndex(m => m.optimistic && !m.failed && m.content === row.content)
             if (idx !== -1) this.messages.splice(idx, 1, { ...row })
@@ -292,11 +357,14 @@ export default {
         <button type="button" role="menuitem" class="chat-mi" :disabled="!CHAT_SAFETY_ENABLED" :aria-disabled="!CHAT_SAFETY_ENABLED">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0M3 3l18 18"/></svg>Silenciar<span v-if="!CHAT_SAFETY_ENABLED" class="chat-soon">Próximamente</span>
         </button>
-        <button type="button" role="menuitem" class="chat-mi" :disabled="!CHAT_SAFETY_ENABLED" :aria-disabled="!CHAT_SAFETY_ENABLED">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Bloquear<span v-if="!CHAT_SAFETY_ENABLED" class="chat-soon">Próximamente</span>
+        <button v-if="modAvailable && peerBlocked" type="button" role="menuitem" class="chat-mi" :disabled="blockBusy" @click="doUnblock">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>Desbloquear
         </button>
-        <button type="button" role="menuitem" class="chat-mi text-red-400" :disabled="!CHAT_SAFETY_ENABLED" :aria-disabled="!CHAT_SAFETY_ENABLED">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar<span v-if="!CHAT_SAFETY_ENABLED" class="chat-soon">Próximamente</span>
+        <button v-else type="button" role="menuitem" class="chat-mi" :disabled="!modAvailable || blockBusy" :aria-disabled="!modAvailable" @click="askBlock">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Bloquear<span v-if="!modAvailable" class="chat-soon">Próximamente</span>
+        </button>
+        <button type="button" role="menuitem" class="chat-mi text-red-400" :disabled="!modAvailable" :aria-disabled="!modAvailable" @click="openReport()">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar usuario<span v-if="!modAvailable" class="chat-soon">Próximamente</span>
         </button>
       </div>
     </Transition>
@@ -319,7 +387,12 @@ export default {
           <template v-for="it in g.items" :key="it.m.id">
             <ChatCard v-if="it.card" :card="it.card" :own="it.own" :peer-name="peerFirst" :expired="it.card.kind === 'reto' && retoExpired(it)"
               :busy="accepting === it.card.slug" class="chat-in" @accept="acceptReto" />
-            <div v-else class="chat-bubble chat-in" :class="it.own ? 'is-own' : 'is-peer'">{{ it.m.content }}</div>
+            <div v-else-if="it.own || !modAvailable" class="chat-bubble chat-in" :class="it.own ? 'is-own' : 'is-peer'">{{ it.m.content }}</div>
+            <button v-else type="button" class="chat-bubble chat-in is-peer is-tappable" :class="selectedMsgId === it.m.id ? 'is-sel' : ''"
+              :aria-expanded="selectedMsgId === it.m.id" aria-label="Mensaje. Tocá para ver opciones" @click="selectMsg(it.m)"><span>{{ it.m.content }}</span></button>
+            <button v-if="!it.own && selectedMsgId === it.m.id" type="button" class="chat-msg-report" @click="openReport(it.m)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar mensaje
+            </button>
             <span v-if="it.own && (it.m.failed || it.m.id === lastOwnId)" class="chat-meta" :class="it.m.failed ? 'text-red-400' : ''">
               <template v-if="it.m.failed">No se envió</template>
               <template v-else-if="it.m.optimistic">Enviando…</template>
@@ -330,8 +403,14 @@ export default {
       </div>
     </main>
 
+    <!-- Bloqueado -->
+    <div v-if="peerBlocked" class="chat-blocked" role="status">
+      <span class="flex-1 text-[13px] text-slate-300">Bloqueaste a {{ peerFirst }}. No te puede escribir y no ves sus mensajes.</span>
+      <button type="button" class="chat-unblock" :disabled="blockBusy" @click="doUnblock">Desbloquear</button>
+    </div>
+
     <!-- Escribir -->
-    <form class="chat-foot" action="#" @submit.prevent="handleSubmit">
+    <form v-else class="chat-foot" action="#" @submit.prevent="handleSubmit">
       <ChatShareSheet :open="sheetOpen" :prefer-reto="preferReto" @close="sheetOpen = false" @send="sendCard" />
       <button type="button" class="chat-att" :class="sheetOpen ? 'is-on' : ''" aria-label="Adjuntar un juego de hoy" aria-haspopup="dialog" :aria-expanded="sheetOpen" aria-controls="chat-share-sheet" @click="toggleSheet(false)">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -341,8 +420,24 @@ export default {
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l16-8-6 16-3-6.5z"/></svg>
       </button>
     </form>
+
+    <!-- Confirmar bloqueo -->
+    <Transition name="chat-pop">
+      <div v-if="blockConfirmOpen" class="chat-confirm-wrap" role="alertdialog" aria-modal="true" aria-labelledby="chat-blk-t" aria-describedby="chat-blk-d">
+        <div class="chat-confirm">
+          <h2 id="chat-blk-t" class="font-display font-bold text-lg text-white">¿Bloquear a {{ peerFirst }}?</h2>
+          <p id="chat-blk-d" class="text-[13px] text-slate-300 leading-snug">No te va a poder mandar mensajes y no vas a ver los suyos. No le avisamos. Lo podés desbloquear cuando quieras desde Ajustes → Usuarios bloqueados.</p>
+          <div class="grid grid-cols-2 gap-2 mt-1">
+            <button type="button" class="chat-c-no" :disabled="blockBusy" @click="blockConfirmOpen = false">Cancelar</button>
+            <button type="button" class="chat-c-yes" :disabled="blockBusy" @click="doBlock">{{ blockBusy ? 'Bloqueando…' : 'Bloquear' }}</button>
+          </div>
+        </div>
+      </div>
+    </Transition>
   </div>
   </Teleport>
+  <ReportSheet :open="report.open" source="dm" :user-id="peer.id" :user-name="peerFirst" :message-id="report.messageId" :message-preview="report.preview"
+    @close="report.open = false" @done="onReported" />
   </div>
 </template>
 
@@ -395,6 +490,16 @@ export default {
 .chat-send { width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; background: linear-gradient(180deg, #fcd34d, #f59e0b); box-shadow: 0 3px 0 #b45309; color: #1c1206; display: grid; place-items: center; }
 .chat-send:disabled { opacity: .55; }
 .chat-send:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #b45309; }
+.chat-bubble.is-tappable { text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.chat-bubble.is-sel { border-color: rgba(248,113,113,0.6); }
+.chat-msg-report { align-self: flex-start; min-height: 44px; padding: 0 12px; margin-top: -2px; border-radius: 12px; display: inline-flex; align-items: center; gap: 6px; background: rgba(248,113,113,0.12); border: 1px solid rgba(248,113,113,0.4); color: #fca5a5; font-size: 13px; font-weight: 700; }
+.chat-blocked { flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); background: #0d1526; border-top: 1px solid rgba(255,255,255,0.07); }
+.chat-unblock { min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.16); color: #f1f5f9; font-weight: 700; font-size: 13px; }
+.chat-confirm-wrap { position: absolute; inset: 0; z-index: 12; background: rgba(2,6,23,0.75); display: flex; align-items: flex-end; padding: 14px 14px calc(14px + env(safe-area-inset-bottom, 0px)); }
+.chat-confirm { width: 100%; max-width: 30rem; margin: 0 auto; border-radius: 18px; padding: 16px; background: #131d33; border: 1px solid rgba(248,113,113,0.4); display: flex; flex-direction: column; gap: 10px; }
+.chat-c-no { min-height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0; font-weight: 700; }
+.chat-c-yes { min-height: 48px; border-radius: 12px; background: #dc2626; color: #fff; font-weight: 800; }
+.chat-c-yes:disabled, .chat-c-no:disabled { opacity: .4; }
 .chat-in { animation: chat-in .3s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes chat-in { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
 .chat-pop-enter-active, .chat-pop-leave-active { transition: opacity .16s ease, transform .16s ease; transform-origin: top right; }

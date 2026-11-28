@@ -12,6 +12,9 @@
  * TABLA DE BASE DE DATOS:
  * - direct_messages: { id, sender_id, recipient_id, content, read, created_at }
  * - RLS: Solo el sender y recipient pueden ver sus mensajes
+ * - Moderación (services/moderation.js + SQL 2026-11-28-moderacion-chat):
+ *   no ves mensajes de quien bloqueaste ni los ocultos; el insert tapa
+ *   insultos con **** o rechaza odio/amenazas.
  * 
  * FLUJO DE CONVERSACIÓN:
  * 1. fetchConversation(peerId) - Carga historial de mensajes con un peer
@@ -30,6 +33,7 @@
  */
 import { supabase } from './supabase'
 import { getPublicProfilesByIds } from './user-profiles'
+import { checkText, friendlyChatError, REJECT_MESSAGE, getBlockedIds } from './moderation'
 
 /**
  * Helper: Obtiene el ID del usuario actual autenticado
@@ -46,12 +50,16 @@ export async function sendDirectMessage(toUserId, content) {
   if (!sender) throw new Error('Not authenticated')
   const payload = { sender_id: sender, recipient_id: toUserId, content: (content||'').trim() }
   if (!payload.content) throw new Error('Mensaje vacío')
-  const { error } = await supabase.from('direct_messages').insert([payload])
-  if (error) throw error
+  // Aviso previo: el servidor igual lo rechazaría (trigger de moderación).
+  if (checkText(payload.content) === 'reject') throw new Error(REJECT_MESSAGE)
+  const { data: row, error } = await supabase.from('direct_messages').insert([payload]).select().maybeSingle()
+  if (error) throw new Error(friendlyChatError(error))
   try {
     const { checkChatMasterAchievement } = await import('./social-achievements')
     await checkChatMasterAchievement()
   } catch {}
+  // masked = el servidor tapó palabras con ****
+  return { row: row || null, masked: !!row && row.content !== payload.content }
 }
 
 export async function fetchConversation(peerId, limit = 200) {
@@ -124,6 +132,11 @@ export async function fetchRecentConversations(limitPeers = 30) {
     if (!threadsMap[peer]) threadsMap[peer] = { peer_id: peer, last: m, last_from_me: m.sender_id === uid }
   }
   let peers = Object.values(threadsMap)
+  // Sin conversaciones con gente que bloqueaste (sus mensajes ya no llegan por RLS).
+  try {
+    const blocked = await getBlockedIds()
+    if (blocked.size) peers = peers.filter(p => !blocked.has(p.peer_id))
+  } catch {}
   // Cap to limitPeers
   if (peers.length > limitPeers) peers = peers.slice(0, limitPeers)
   const peerIds = peers.map(p => p.peer_id)
