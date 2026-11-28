@@ -21,6 +21,7 @@ import { tap, success, error as hapticError } from '../services/haptics'
 import ShopOfferCard from '../components/shop/ShopOfferCard.vue'
 import CurrencyIcon from '../components/shop/CurrencyIcon.vue'
 import PiecePreview from '../components/collection/PiecePreview.vue'
+import ChestShopCard from '../components/rewards/ChestShopCard.vue'
 import { pieceRarity, KIND_LABEL } from '../components/collection/piece-style'
 
 const SEGS = [{ key: 'destacado', label: 'Destacado' }, { key: 'cosmeticos', label: 'Cosméticos' }, { key: 'balones', label: 'Balones' }]
@@ -187,6 +188,7 @@ onUnmounted(() => clearInterval(clock))
           <div class="grid grid-cols-2 gap-2 -mt-1">
             <ShopOfferCard v-for="it in rotation.today" :key="it.id" :it="it" :inner-icon="eqIcon" :initial="initial" @buy="askBuy" />
           </div>
+          <ChestShopCard />
 
           <div class="flex justify-between items-baseline">
             <h2 class="m-0 font-display font-bold text-lg">Balones de Oro</h2>
