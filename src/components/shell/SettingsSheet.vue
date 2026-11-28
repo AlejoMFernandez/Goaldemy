@@ -253,6 +253,13 @@ onBeforeUnmount(() => { document.removeEventListener('keydown', onKey); document
   border-radius: 24px 24px 0 0; background: #0f172a; border-top: 1px solid rgba(255,255,255,0.12); box-shadow: 0 -20px 40px rgba(0,0,0,0.5);
 }
 @media (min-height: 900px) { .st-sheet { top: auto; max-height: 88dvh; } }
+/* Escritorio: se abre desde la barra lateral como un panel centrado (no pegado abajo) */
+@media (min-width: 1024px) {
+  .st-sheet { top: 5dvh; bottom: 5dvh; max-height: none; border-radius: 24px; border: 1px solid rgba(255,255,255,0.12); box-shadow: 0 30px 80px rgba(0,0,0,0.6); }
+  .st-top { height: 18px; }
+  .st-grab { display: none; }
+  .st-del-wrap { border-radius: 24px; }
+}
 .st-top { position: relative; flex-shrink: 0; height: 44px; display: grid; place-items: center; }
 .st-grab { width: 42px; height: 5px; border-radius: 999px; background: rgba(255,255,255,0.22); }
 .st-scroll {

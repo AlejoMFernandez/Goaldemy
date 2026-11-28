@@ -462,8 +462,11 @@ export default {
 </script>
 
 <template>
-    <header class="hidden lg:block sticky top-0 z-40">
-        <!-- Desktop (lg+): navbar de siempre. En mobile la reemplazan shell/TopBar + shell/TabBar.
+    <header class="hidden" aria-hidden="true">
+        <!-- Ya no se muestra: en mobile la reemplazan shell/TopBar + shell/TabBar y en
+             escritorio shell/DesktopSidebar. El componente sigue montado por su lógica
+             (usuario, cosméticos, notificaciones realtime → shellState).
+             Este <nav> oculto (alto 0) es el primero del documento: GameShell lo mide.
              El comentario va adentro del header: afuera convierte el componente en fragmento
              y this.$el deja de ser un elemento (rompía _onDocClick con cada toque). -->
         <div class="border-b border-white/10 bg-slate-900/92">

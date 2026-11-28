@@ -25,6 +25,7 @@
  * - Útil para mostrar rareza de logros (ej: "Solo el 3.5% lo tiene")
  */
 import { supabase } from './supabase'
+import { PRODE_ENABLED, isProdeAchievement } from './features'
 
 // Copy en rioplatense aunque la base todavía tenga el texto viejo ("cromos" es de España;
 // supabase/pendientes/2026-11-26-logros-copy.sql lo corrige en la tabla).
@@ -78,6 +79,8 @@ export async function getAchievementsCatalog(force = false) {
   const catalog = {}
   for (const ach of data || []) {
     if (ach?.code) {
+      // Prode apagado (VITE_PRODE_ENABLED): sus logros no se listan como pendientes
+      if (!PRODE_ENABLED && isProdeAchievement(ach.code)) continue
       catalog[ach.code] = fixAchievementCopy(ach)
     }
   }

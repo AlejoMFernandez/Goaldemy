@@ -5,6 +5,7 @@ import { isAdmin } from '../services/admin';
 import { setSeo } from '../services/seo';
 import { ensurePlayersLoaded } from '../services/players';
 import { shouldShowWelcome } from '../services/onboarding';
+import { PRODE_ENABLED } from '../services/features';
 
 // La home se importa de forma EAGER: es la ruta de entrada, así el LCP no
 // espera un chunk extra. Todo lo demás es LAZY (code-splitting por ruta):
@@ -119,6 +120,12 @@ const routes = [
     { path: '/coleccion', component: Coleccion, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Colección', noindex: true } } },
     { path: '/colecciones', component: Colecciones, meta: { requiresAuth: true, zone: 'hub', seo: { title: 'Colecciones', noindex: true } } },
     { path: '/camino', component: Camino, meta: { zone: 'hub', seo: { title: 'El camino', description: 'Los 11 rangos de FULVO: dónde estás, qué viene y qué ganás al llegar.' } } },
+    // Prode (pronósticos) fuera de esta versión (VITE_PRODE_ENABLED, ver services/features.js):
+    // links viejos o compartidos caen en las competiciones en vez de un 404.
+    ...(PRODE_ENABLED ? [] : [
+        { path: '/prode/:rest(.*)*', redirect: '/competiciones' },
+        { path: '/pronosticos/:rest(.*)*', redirect: '/competiciones' },
+    ]),
     // 404 fallback
     { path: '/:pathMatch(.*)*', component: NotFound, meta: { zone: 'hub', seo: { title: 'Página no encontrada', noindex: true } } },
 ]
