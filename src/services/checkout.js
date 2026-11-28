@@ -2,11 +2,16 @@ import { supabase } from './supabase'
 import { getAuthUser } from './auth'
 import { invalidatePlanCache } from './premium'
 
-export async function startCheckout(planSlug, provider = 'mercadopago', billingEmail = null) {
+/**
+ * Checkout WEB (Mercado Pago / Stripe). En la app nativa NO se usa: las compras van
+ * por la tienda (services/iap.js) — Apple no permite mandar a pagar afuera.
+ * period: 'monthly' | 'annual'.
+ */
+export async function startCheckout(planSlug, provider = 'mercadopago', billingEmail = null, period = 'monthly') {
   const { id } = getAuthUser() || {}
   if (!id) throw new Error('No autenticado')
 
-  const body = { plan_slug: planSlug, provider }
+  const body = { plan_slug: planSlug, provider, period }
   if (billingEmail) body.billing_email = billingEmail
 
   const { data, error } = await supabase.functions.invoke('create-checkout', {
@@ -17,6 +22,17 @@ export async function startCheckout(planSlug, provider = 'mercadopago', billingE
   if (data?.error) throw new Error(data.error)
   if (!data?.url) throw new Error('No se recibió URL de checkout')
 
+  window.location.href = data.url
+}
+
+/** Compra suelta en la web (pack de Balones, pack de inicio, Platea) con Mercado Pago. */
+export async function startProductCheckout(productId) {
+  const { id } = getAuthUser() || {}
+  if (!id) throw new Error('No autenticado')
+  const { data, error } = await supabase.functions.invoke('create-checkout', { body: { product_id: productId, provider: 'mercadopago' } })
+  if (error) throw new Error(error.message || 'Error al crear el pago')
+  if (data?.error) throw new Error(data.error)
+  if (!data?.url) throw new Error('No se recibió URL de pago')
   window.location.href = data.url
 }
 
@@ -37,6 +53,9 @@ export async function handleReturnFromCheckout() {
   }
   if (result === 'mp') {
     return { status: 'success', provider: 'mercadopago' }
+  }
+  if (result === 'pending') {
+    return { status: 'pending', provider: 'mercadopago' }
   }
 
   return null
