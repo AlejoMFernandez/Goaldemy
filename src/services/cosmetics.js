@@ -224,6 +224,8 @@ export const FRAME_STYLES = {
   streak:      { wrap: '', pad: '', round: true, ring: 'frm-racha',       padPx: 7, badge: 'streak', glow: true },
   fire_ring:   { wrap: '', pad: '', round: true, ring: 'frm-fuego',       padPx: 7, moves: true, glow: true },
   stars:       { wrap: '', pad: '', round: true, ring: 'frm-estrellas',   padPx: 7, fx: 'stars', moves: true, glow: true },
+  // Exclusivo del Pack de inicio (tienda, 2026-11): túnel de salida a la cancha + destello.
+  debut:       { wrap: '', pad: '', round: true, ring: 'frm-debut',       padPx: 7, moves: true, glow: true },
 }
 
 export function frameStyle(styleKey) {
