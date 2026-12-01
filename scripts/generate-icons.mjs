@@ -2,7 +2,8 @@
 //
 //   node scripts/generate-icons.mjs [ruta-al-logo.png]
 //
-// Fuente por defecto: public/goaldemy.png (la pelota blanca del logo, fondo
+// Fuente por defecto: brand/fulvo-escudo-claro-2048.png (escudo FULVO claro, vectorizado
+// del logo original en brand/fulvo-escudo-claro.svg). Antes: public/goaldemy.png (la pelota blanca del logo, fondo
 // transparente — la misma que usan favicon y apple-touch-icon). Mide ~194px,
 // así que el upscale a 512 queda un poco blando: si algún día hay un master
 // vectorial o de 1024px, pasalo como argumento y regenerá.
@@ -27,7 +28,7 @@ import { mkdir, writeFile, access } from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
 
-const SRC = process.argv[2] || 'public/goaldemy.png'
+const SRC = process.argv[2] || 'brand/fulvo-escudo-claro-2048.png'
 const OUT = 'public/icons'
 const BG = '#0b1220' // fondo del body (src/style.css)
 
