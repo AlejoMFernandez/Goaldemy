@@ -1,11 +1,10 @@
 <script setup>
-import { onMounted, onUnmounted, reactive, computed, ref, defineAsyncComponent } from 'vue'
+import { onMounted, onUnmounted, reactive, computed, ref, watch, defineAsyncComponent } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { supabase } from '../services/supabase'
 import { getAuthUser } from '../services/auth'
-import { fetchGames, gameRouteForSlug } from '../services/games'
-import { LEAGUES, getUpcomingMatches } from '../services/fotmob'
-import { getDailyChallenges } from '../services/rewards'
+import { fetchGames, gameRouteForSlug, friendlyNameForSlug, friendlyDescForSlug, KNOWN_GAME_SLUGS } from '../services/games'
+import { getDailyChallenges, getDailyReward, getProgressiveChallenges } from '../services/rewards'
 import { getUserLevel, getLeaderboard, getUserRank, computeProgressPercentSync, fetchLevelThresholds } from '../services/xp'
 import { getUserAchievements, getAchievementsCatalog } from '../services/achievements'
 import { getEquippedCosmetics } from '../services/cosmetics'
@@ -17,6 +16,15 @@ import GameCard from '../components/game/GameCard.vue'
 import MatchTicker from '../components/home/MatchTicker.vue'
 import TopJugadorCard from '../components/home/TopJugadorCard.vue'
 import TodayMatchesGrid from '../components/home/TodayMatchesGrid.vue'
+import QuickPlayHero from '../components/home/QuickPlayHero.vue'
+import { useUpcomingMatches } from '../components/home/useUpcomingMatches'
+import { useJornada } from '../components/home/useJornada'
+import HomeDay from '../components/home/HomeDay.vue'
+import HomeTiles from '../components/home/HomeTiles.vue'
+import GamePoster from '../components/game/GamePoster.vue'
+import { pickMonthly } from '../components/missions/missions'
+import { appDayStartIso, appToday } from '../services/app-date'
+import { tap as tapHaptic } from '../services/haptics'
 
 // Video de fondo del hero (local, optimizado — ver public/videoshero/).
 // Vacío = se usa el fondo con degradé en vez de video.
@@ -25,10 +33,10 @@ const HERO_VIDEO_POSTER = '/videoshero/hero-aerial-poster.jpg'
 // Async: pase y planes bajan en su propio chunk (deps pesadas fuera del
 // bundle inicial de la home). MonthlyPass trae su card + modal + datos.
 const MonthlyPass = defineAsyncComponent(() => import('../components/rewards/MonthlyPass.vue'))
+const HomeCompeticion = defineAsyncComponent(() => import('../components/rewards/HomeCompeticion.vue'))
 const PlanCard = defineAsyncComponent(() => import('../components/pricing/PlanCard.vue'))
 const LevelProgressionModal = defineAsyncComponent(() => import('../components/profile/LevelProgressionModal.vue'))
 const showProgression = ref(false)
-
 const router = useRouter()
 
 const state = reactive({
@@ -36,11 +44,33 @@ const state = reactive({
   loading: true,
   featuredGames: [],
   totalGames: 0,
-  availability: {},   // por slug: estado del desafío de hoy (win/loss/available) — igual que el índice
-  streaks: {},        // por slug: racha de victorias diarias
-  loadingTicker: false,
-  tickerRaw: [],       // partidos crudos de TODAS las ligas, para el ticker de arriba
+  allGames: [],       // todos los juegos con ruta real (para invitado: cuáles se juegan sin cuenta)
 })
+
+// Sobre del día (teaser en la home logueada): solo el estado, se abre en /rewards.
+const envelope = reactive({ loading: true, available: false })
+
+// Juegos que se pueden jugar SIN cuenta: se deriva del router (rutas /games/*
+// sin requiresAuth), no de una lista a mano → si mañana se abre otro juego a
+// invitados, la home lo muestra sola.
+const guestSlugs = new Set(
+  router.getRoutes()
+    .filter(r => /^\/games\/[a-z0-9-]+$/.test(r.path) && !r.meta?.requiresAuth)
+    .map(r => r.path.replace('/games/', ''))
+)
+// Si el catálogo no llegó (red caída), igual se muestran con nombre local: un
+// invitado nunca tiene que ver la sección vacía.
+const guestGames = computed(() => {
+  const fromDb = state.allGames.filter(g => guestSlugs.has(g.slug))
+  if (fromDb.length) return fromDb
+  return [...guestSlugs].map(slug => ({ id: slug, slug, name: friendlyNameForSlug(slug), description: friendlyDescForSlug(slug), cover_url: null }))
+})
+const lockedForGuest = computed(() => Math.max(0, state.totalGames - guestGames.value.length))
+const guestPlayTo = computed(() => {
+  const first = guestGames.value[0]?.slug || [...guestSlugs][0] || 'guess-player'
+  return `${gameRouteForSlug(first)}?mode=challenge`
+})
+function playAsGuest() { tapHaptic(12); router.push(guestPlayTo.value) }
 
 // Spotlight "Top jugador" (semana/mes) — reemplaza la vieja sección de partidos
 // del Mundial (torneo ya finalizado, esa data quedó vieja) por algo propio de
@@ -55,7 +85,7 @@ const spotlight = reactive({
 const home = reactive({
   loading: true,
   name: '', avatarUrl: '', level: 1, dailyStreak: 0,
-  frameKey: 'none', iconGlyph: '', iconBg: 'emerald', framePremium: false,
+  frameKey: 'none', iconGlyph: '', iconBg: 'emerald', framePremium: false, frameStreak: 0,
   levelPercent: 0,               // % al próximo nivel, para el anillo del hero
   rank: null,                    // posición global (get_user_rank), null si no hay suficiente actividad
   achievementsEarned: 0, achievementsTotal: 0,
@@ -89,6 +119,7 @@ async function loadSpotlight() {
         iconGlyph: cosmetics?.iconGlyph || '',
         iconBg: cosmetics?.iconBg || 'emerald',
         framePremium: !!cosmetics?.framePremium,
+        dailyStreak: cosmetics?.dailyStreak || 0,
       }
     }))
   } catch (e) {
@@ -104,61 +135,22 @@ function setSpotlightPeriod(p) {
   loadSpotlight()
 }
 
-// Ticker de partidos (arriba de todo, para todos): recorre TODAS las ligas
-// conocidas (no solo ACTIVE_LEAGUES/Mundial) y trae los PRÓXIMOS partidos de
-// cada una — no solo los de hoy, igual que la referencia (Copero también
-// muestra fechas de días siguientes, no exclusivamente "hoy"). Así el ticker
-// siempre tiene contenido aunque hoy no juegue nadie del Mundial.
-async function loadTickerMatches() {
-  state.loadingTicker = true
-  try {
-    const results = await Promise.allSettled(
-      Object.values(LEAGUES).map(l => getUpcomingMatches(l.id, 5).then(matches => ({ league: l, matches })))
-    )
-    state.tickerRaw = results
-      .filter(r => r.status === 'fulfilled')
-      .flatMap(r => r.value.matches.map(m => ({ ...m, league: r.value.league })))
-      .sort((a, b) => new Date(a.date) - new Date(b.date))
-      .slice(0, 24)
-  } catch (e) {
-    console.warn('[Landing] ticker load error', e)
-    state.tickerRaw = []
-  } finally {
-    state.loadingTicker = false
-  }
-}
-
-const tickerMatches = computed(() => state.tickerRaw.map((m, i) => {
-  const parts = (m.status?.score || '').split('-').map(s => s.trim())
-  const [homeScore, awayScore] = parts.length === 2 ? parts : [null, null]
-  const live = !!(m.status?.started && !m.status?.finished)
-  return {
-    id: m.id ?? i,
-    date: m.date,
-    leagueId: m.league.id, leagueName: m.league.name,
-    leagueLogo: `https://images.fotmob.com/image_resources/logo/leaguelogo/${m.league.id}.png`,
-    homeId: m.homeTeamId, homeName: m.homeTeam,
-    awayId: m.awayTeamId, awayName: m.awayTeam,
-    homeScore, awayScore,
-    isLive: live,
-    finished: !!m.status?.finished,
-    statusText: m.status?.finished ? 'FIN' : new Date(m.date).toLocaleDateString('es-AR', { day: '2-digit', month: 'short' }),
-    pageUrl: m.pageUrl || null,
-  }
-}))
-
-// "Partidos de hoy" (sección grande, debajo de Top jugador): mismo dato ya
-// traído para el ticker (sin pedirlo dos veces a FotMob). Sin filtro estricto
-// de "literalmente hoy" — con eso la sección quedaba vacía la mayoría de los
-// días (las ligas seguidas no siempre juegan hoy mismo); mostramos los
-// próximos partidos ya disponibles, en vivo primero.
-const todayMatches = computed(() => (
-  [...tickerMatches.value].sort((a, b) => (b.isLive ? 1 : 0) - (a.isLive ? 1 : 0)).slice(0, 9)
-))
+// Partidos (ticker de arriba + "Partidos de hoy"): misma lógica que Social →
+// Fútbol (useUpcomingMatches). En mobile logueado no se piden: esa sección se
+// mudó a Social → Fútbol y la home arranca directo con JUGAR RÁPIDO.
+const { loading: loadingMatches, load: loadTickerMatches, matches: tickerMatches, todayMatches } = useUpcomingMatches()
+const wantsMatches = () => !state.isAuthenticated || window.matchMedia('(min-width: 1024px)').matches
 
 // Video de fondo del hero: se descarga solo en pantallas grandes y si el
 // usuario no pidió menos movimiento — nunca se pide el archivo en mobile.
 const showHeroVideo = ref(false)
+
+// Logueado: mobile (<1024px) usa el Inicio V4; desktop mantiene las 2 columnas.
+// v-if (no solo CSS) para no montar ni pedir datos de la versión que no se ve.
+const desktopMq = typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)') : null
+const isDesktop = ref(!!desktopMq?.matches)
+const onMq = (e) => { isDesktop.value = e.matches }
+watch(isDesktop, (d) => { if (d && state.isAuthenticated && !spotlight.top.length) loadSpotlight() })
 
 // Rango/categoría por nivel (fuente única en tiers.js) para el hero
 const tier = computed(() => getTierForLevel(home.level))
@@ -177,9 +169,9 @@ async function load() {
     state.isAuthenticated = !!(getAuthUser()?.id)
     const allGames = await fetchGames()
     const playable = (allGames || []).filter(g => !!g?.slug && gameRouteForSlug(g.slug) !== '/games')
+    state.allGames = playable
     state.featuredGames = playable.slice(-4)
     state.totalGames = playable.length
-    if (state.isAuthenticated) loadFeaturedStates()
   } catch (e) {
     console.error('Landing load error:', e)
   } finally {
@@ -201,31 +193,68 @@ async function loadPlans() {
   }
 }
 
-// Estado de desafío + racha por juego destacado, para renderizar las cards
-// EXACTAMENTE como el índice de juegos (PlayPoints): ✓/✕ de hoy y racha 🔥.
-async function loadFeaturedStates() {
+// ══ Inicio logueado (diseño V4 · opción A) ══
+// La jornada (juegos, ✓/✕, premios del día) sale de useJornada: mismos datos
+// que el índice /play/points. También alimenta las cards de desktop.
+const j = useJornada()
+const toChallenge = (slug) => j.toChallenge(slug)
+
+// "Te faltan hoy": los pendientes en el mismo orden que JUGAR RÁPIDO
+// (primero los clásicos del día, después el resto del catálogo).
+const quickList = computed(() => {
+  const rank = (slug) => { const i = KNOWN_GAME_SLUGS.indexOf(slug); return i === -1 ? KNOWN_GAME_SLUGS.length : i }
+  return [...j.todo.value].sort((a, b) => rank(a.slug) - rank(b.slug))
+})
+const quickNext = computed(() => quickList.value[0] || null)
+function playQuick() {
+  if (!quickNext.value) return
+  tapHaptic()
+  router.push(j.toChallenge(quickNext.value.slug))
+}
+
+// XP ganada hoy (suma de xp_events propios desde el inicio del día de la app).
+// Solo lectura; si falla queda en null y la tarjeta muestra "—".
+const xpToday = ref(null)
+async function loadXpToday() {
+  const { id } = getAuthUser() || {}
+  if (!id) return
   try {
-    // Import diferido: game-modes arrastra un grafo pesado (achievement-triggers,
-    // premium…) que no queremos en el chunk inicial de la home.
-    const { isChallengeAvailable, fetchDailyWinStreak } = await import('../services/game-modes')
-    const list = state.featuredGames
-    const [av, st] = await Promise.all([
-      Promise.all(list.map(async g => [g.slug, await isChallengeAvailable(g.slug)])),
-      Promise.all(list.map(async g => [g.slug, await fetchDailyWinStreak(g.slug)])),
-    ])
-    state.availability = Object.fromEntries(av)
-    state.streaks = Object.fromEntries(st)
+    const { data, error } = await supabase.from('xp_events').select('amount').eq('user_id', id).gte('created_at', appDayStartIso()).limit(2000)
+    if (error) throw error
+    xpToday.value = (data || []).reduce((a, r) => a + (Number(r.amount) || 0), 0)
   } catch (e) {
-    console.warn('[Landing] featured states error', e)
+    console.warn('[Landing] xp de hoy', e)
+    xpToday.value = null
   }
 }
 
-// Jugado hoy → review (ver resultado). Sin jugar → arrancar el desafío. (igual que el índice)
-function toChallenge(slug) {
-  const av = state.availability[slug]
-  if (av && av.available === false) return `${gameRouteForSlug(slug)}?mode=review`
-  return `${gameRouteForSlug(slug)}?mode=challenge`
+// Retos progresivos: el "Desafío del mes" (Evento) y los que hay para cobrar
+const progressive = ref([])
+async function loadProgressive() {
+  try { const r = await getProgressiveChallenges(); progressive.value = Array.isArray(r) ? r : [] }
+  catch { progressive.value = [] }
 }
+function daysLeftInMonth() {
+  const [y, m, d] = appToday().split('-').map(Number)
+  if (!y) return 0
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return Math.max(1, last - d + 1)
+}
+const homeTiles = computed(() => {
+  const monthly = pickMonthly(progressive.value)
+  const dailyClaim = (home.challenges || []).filter(c => !c.claimed && Number(c.progress) >= Number(c.target)).length
+  const progClaim = progressive.value.filter(c => c.claimable).length
+  const claim = dailyClaim + progClaim
+  const days = daysLeftInMonth()
+  return [
+    monthly
+      ? { key: 'evento', to: '/rewards?tab=misiones', title: 'Evento', sub: `${days} ${days === 1 ? 'día' : 'días'} · ${monthly.title}`, badge: monthly.claimable ? '!' : '' }
+      : { key: 'pase', to: '/rewards?tab=pase', title: 'Abono', sub: 'Tu pase de temporada', badge: '' },
+    { key: 'ranking', to: '/social?tab=ranking', title: 'Ranking', sub: home.rank ? `Sos #${home.rank} global` : 'Sumá XP y entrá', badge: '' },
+    { key: 'sobre', to: '/rewards?tab=sobre', title: 'Sobre del día', sub: envelope.loading ? 'Revisando…' : (envelope.available ? 'Listo para abrir' : 'Mañana hay otro'), badge: envelope.available ? '!' : '' },
+    { key: 'misiones', to: '/rewards?tab=misiones', title: 'Misiones', sub: claim > 0 ? `${claim} para cobrar` : (home.challengesTotal ? `${home.challengesDone}/${home.challengesTotal} de hoy` : 'Mirá las de hoy'), badge: claim > 0 ? String(claim) : '' },
+  ]
+})
 
 async function loadUserHome() {
   const { id } = getAuthUser() || {}
@@ -254,6 +283,7 @@ async function loadUserHome() {
       home.iconGlyph = equipped.iconGlyph || ''
       home.iconBg = equipped.iconBg || 'emerald'
       home.framePremium = !!equipped.framePremium
+      home.frameStreak = equipped.dailyStreak || 0
     }
     const lvlInfo = Array.isArray(lvlRes?.data) ? lvlRes.data[0] : lvlRes?.data
     home.level = Number(lvlInfo?.level) || 1
@@ -273,14 +303,25 @@ async function loadUserHome() {
   }
 }
 
+async function loadEnvelope() {
+  envelope.loading = true
+  try { const r = await getDailyReward(); envelope.available = !!r?.available }
+  catch { envelope.available = false }
+  finally { envelope.loading = false }
+}
+
 let pollTimer = null
 onMounted(() => {
   load()
-  if (state.isAuthenticated) loadUserHome()
-  loadTickerMatches()
-  loadSpotlight()
-  // Refrescar el ticker cada 60s (marcador + minuto en vivo)
-  pollTimer = setInterval(() => loadTickerMatches(), 60000)
+  desktopMq?.addEventListener?.('change', onMq)
+  if (state.isAuthenticated) { loadUserHome(); loadEnvelope(); j.load(); loadXpToday(); loadProgressive() }
+  // El podio "Top jugador" solo se ve en la versión invitado y en desktop
+  if (!state.isAuthenticated || isDesktop.value) loadSpotlight()
+  if (wantsMatches()) {
+    loadTickerMatches()
+    // Refrescar el ticker cada 60s (marcador + minuto en vivo)
+    pollTimer = setInterval(() => loadTickerMatches(), 60000)
+  }
 
   if (HERO_VIDEO_SRC) {
     const wideEnough = window.matchMedia('(min-width: 640px)').matches
@@ -288,19 +329,22 @@ onMounted(() => {
     showHeroVideo.value = wideEnough && !reducedMotion
   }
 })
-onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
+onUnmounted(() => { if (pollTimer) clearInterval(pollTimer); desktopMq?.removeEventListener?.('change', onMq) })
 </script>
 
 <template>
-  <section class="relative min-h-screen" :class="state.isAuthenticated ? '' : 'bg-[#0b1220]'">
+  <section class="relative min-h-dvh" :class="state.isAuthenticated ? '' : 'bg-[#0b1220]'">
 
     <!-- ══════════════════ Ticker de partidos (arriba de todo, para todos) ══════════════════ -->
-    <MatchTicker :matches="tickerMatches" :loading="state.loadingTicker" />
+    <!-- En mobile se oculta: la home tiene que arrancar con el CTA de juego. -->
+    <div class="hidden lg:block">
+      <MatchTicker :matches="tickerMatches" :loading="loadingMatches" />
+    </div>
 
     <!-- ══════════════════ INVITADO: una sola columna, sin cambios de fondo ══════════════════ -->
     <template v-if="!state.isAuthenticated">
       <!-- Hero inmersivo full-bleed (video de fondo secundario + degradé) -->
-      <div class="relative overflow-hidden hero-fullbleed mb-20 min-h-[520px] sm:min-h-[600px] flex items-center justify-center">
+      <div class="relative overflow-hidden hero-fullbleed -mt-6 lg:mt-0 mb-12 lg:mb-20 min-h-[460px] sm:min-h-[600px] flex items-center justify-center">
         <div class="absolute inset-0 hero-aurora"></div>
         <video
           v-if="HERO_VIDEO_SRC && showHeroVideo"
@@ -322,16 +366,43 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
           <p class="text-slate-300 max-w-md mx-auto text-base sm:text-lg leading-relaxed mt-6">
             FULVO es una app de micro-juegos de fútbol para entrenar tu conocimiento: adiviná jugadores, armá rachas, sumá logros y competí en el ranking.
           </p>
-          <div class="flex flex-wrap gap-3 justify-center pt-8">
-            <RouterLink to="/register" class="group rounded-xl bg-white px-7 py-3.5 font-semibold text-slate-900 text-sm transition-all hover:shadow-lg hover:shadow-white/20 hover:scale-105 active:scale-95">
+          <div class="flex flex-col sm:flex-row flex-wrap gap-3 justify-center items-stretch sm:items-center pt-8">
+            <!-- CTA principal: jugar YA, sin registro (el resultado se reclama al crear la cuenta) -->
+            <button type="button" class="guest-play-btn" @click="playAsGuest">
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 001.5.86l12.5-7.5a1 1 0 000-1.72L8.5 3.64A1 1 0 007 4.5z"/></svg>
+              Jugar sin cuenta
+            </button>
+            <RouterLink to="/register" class="group rounded-xl bg-white px-7 py-3.5 font-semibold text-slate-900 text-sm text-center transition-all hover:shadow-lg hover:shadow-white/20 hover:scale-105 active:scale-95">
               Crear cuenta gratis
               <span class="inline-block ml-1 transition-transform group-hover:translate-x-0.5">→</span>
             </RouterLink>
-            <RouterLink to="/login" class="rounded-xl border border-white/20 px-6 py-3.5 font-semibold text-slate-100 text-sm transition-all hover:border-white/35 hover:bg-white/10 active:scale-95">
-              Iniciar sesión
+            <RouterLink to="/login" class="rounded-xl px-6 py-3 font-semibold text-slate-300 text-sm text-center transition-all hover:text-white active:scale-95">
+              Ya tengo cuenta
             </RouterLink>
           </div>
         </div>
+      </div>
+
+      <!-- Juegos que se juegan SIN cuenta (antes salían como "Bloqueado") -->
+      <div class="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 mb-16 lg:mb-20">
+        <h2 class="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">Jugá gratis, sin cuenta</h2>
+        <p class="text-slate-400 text-sm mt-1 mb-6">Tocá y jugá. Si creás tu cuenta después, el resultado se te guarda.</p>
+        <div v-if="!state.loading" class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4 stagger-grid">
+          <GameCard v-for="g in guestGames" :key="g.slug" :game="g" :unlocked="true" :to="`${gameRouteForSlug(g.slug)}?mode=challenge`" />
+          <!-- Modo Carrera: también público -->
+          <RouterLink to="/carrera" class="career-card group relative flex flex-col justify-end overflow-hidden rounded-2xl border border-amber-400/30 p-4 min-h-[184px] active:scale-[.98] transition">
+            <span class="absolute top-3 left-3 rounded-full bg-amber-400 text-slate-900 text-[10px] font-extrabold px-2 py-0.5 tracking-wide">CARRERA</span>
+            <span class="font-display font-bold text-white text-lg leading-tight">Modo Carrera</span>
+            <span class="text-xs text-amber-100/80 mt-1">Encadená aciertos sin fallar</span>
+          </RouterLink>
+        </div>
+        <div v-else class="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          <div v-for="i in 4" :key="i" class="rounded-2xl border border-white/10 bg-slate-900/50 h-[184px] animate-pulse"></div>
+        </div>
+        <RouterLink v-if="lockedForGuest > 0" to="/register" class="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-4 min-h-[56px] text-sm hover:border-white/20 transition">
+          <span class="text-slate-300"><span class="font-bold text-white">+{{ lockedForGuest }} modos más</span> con tu cuenta gratis</span>
+          <span class="text-amber-300 font-bold">Crear cuenta →</span>
+        </RouterLink>
       </div>
 
       <!-- Top jugador -->
@@ -341,53 +412,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
 
       <!-- Partidos de hoy -->
       <div class="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 mb-20">
-        <TodayMatchesGrid :matches="todayMatches" :loading="state.loadingTicker" />
-      </div>
-
-      <!-- Juegos destacados bloqueados (panel de conversión) -->
-      <div class="relative z-10 max-w-5xl mx-auto px-4 sm:px-6 mb-20">
-        <h2 class="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight mb-6">Jugá</h2>
-
-        <div class="relative">
-          <div v-if="!state.loading" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 stagger-grid">
-            <div
-              v-for="game in state.featuredGames"
-              :key="game.slug"
-              class="relative group flex flex-col overflow-hidden rounded-2xl border border-red-500/30 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 backdrop-blur-sm transition-all duration-300 hover:scale-[1.03] active:scale-[0.98]"
-            >
-              <div class="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-900/90 backdrop-blur-sm">
-                <svg class="w-10 h-10 text-red-400 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-                <p class="text-sm font-semibold text-red-400 mb-1">Bloqueado</p>
-                <p class="text-xs text-slate-400 text-center px-4">Iniciá sesión para jugar</p>
-                <RouterLink to="/login" class="mt-3 rounded-lg bg-red-500/20 border border-red-400/30 px-4 py-1.5 text-xs font-semibold text-red-400 transition hover:bg-red-500/30 active:scale-95">
-                  Iniciar sesión
-                </RouterLink>
-              </div>
-              <div class="flex flex-col flex-1 pointer-events-none">
-                <div class="relative h-36 bg-gradient-to-br from-slate-800/60 to-slate-900 flex items-center justify-center overflow-hidden">
-                  <img v-if="game.cover_url" :src="game.cover_url" :alt="game.name" width="80" height="80" loading="lazy" decoding="async" class="relative z-10 w-20 h-20 object-contain" />
-                  <svg v-else class="relative z-10 w-16 h-16 text-violet-400/80" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/>
-                  </svg>
-                </div>
-                <div class="p-4 flex flex-col flex-1">
-                  <h3 class="text-base font-bold text-white mb-1 line-clamp-1">{{ game.name }}</h3>
-                  <p class="text-xs text-slate-400 line-clamp-2">{{ game.description || 'Desafío diario disponible' }}</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div v-for="i in 4" :key="i" class="rounded-2xl border border-white/10 bg-slate-900/50 backdrop-blur-sm p-4 animate-pulse">
-              <div class="h-32 bg-slate-700/50 rounded-lg mb-4"></div>
-              <div class="h-4 bg-slate-700/50 rounded mb-2"></div>
-              <div class="h-3 bg-slate-700/30 rounded"></div>
-            </div>
-          </div>
-        </div>
+        <TodayMatchesGrid :matches="todayMatches" :loading="loadingMatches" />
       </div>
 
       <!-- ¿Cómo funciona? -->
@@ -402,7 +427,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
           <div>
             <span class="font-display text-sm font-bold text-violet-400/70">02</span>
             <h3 class="text-white font-semibold text-lg mt-2 mb-1.5">Jugá desafíos diarios</h3>
-            <p class="text-slate-400 text-sm leading-relaxed">9 modos de juego únicos. Adivinar jugadores, ordenar por valor, armar formaciones y más.</p>
+            <p class="text-slate-400 text-sm leading-relaxed">{{ state.totalGames ? state.totalGames + ' modos de juego únicos.' : 'Modos de juego únicos.' }} Adivinar jugadores, ordenar por valor, armar formaciones y más.</p>
           </div>
           <div>
             <span class="font-display text-sm font-bold text-violet-400/70">03</span>
@@ -428,12 +453,72 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
          Mismo patrón de 2 columnas que ya usa Profile.vue (360px sticky + resto). En mobile/tablet
          (<lg) colapsa a una sola columna apilada — es el diseño que ya se validó ahí. ══════════════════ -->
     <template v-else>
-      <div class="relative z-10 lg:max-w-6xl lg:mx-auto px-4 sm:px-6 pt-8 sm:pt-12 mb-20 lg:grid lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-6 lg:items-start lg:pt-8">
+      <!-- ══ MOBILE (diseño V4 · opción A): Tu día → Te faltan hoy + JUGAR RÁPIDO → 4 accesos ══ -->
+      <div v-if="!isDesktop" class="home-v4">
+        <HomeDay
+          :loading="j.state.loading"
+          :played="j.played.value.length"
+          :total="j.total.value"
+          :wins="j.wins.value"
+          :losses="j.losses.value"
+          :xp-today="xpToday"
+          :milestones="j.milestones.value"
+          :next="j.allDone.value ? null : j.nextMilestone.value"
+          :reset-text="j.resetText.value"
+        />
+
+        <!-- Te faltan hoy + JUGAR RÁPIDO. Con la jornada completa queda un cartel chico con la cuenta regresiva. -->
+        <section v-if="j.state.loading" class="hv-quick" aria-busy="true" aria-label="Preparando tu jornada">
+          <div class="hv-head"><span class="hv-h">Te faltan hoy</span></div>
+          <div class="hv-posters"><div v-for="i in 3" :key="i" class="hv-sk"></div></div>
+          <div class="hv-sk hv-sk-btn"></div>
+        </section>
+        <section v-else-if="j.state.error" class="hv-done" role="alert">
+          <span class="min-w-0 flex-1 text-[13px] text-slate-300">No pudimos armar tu jornada.</span>
+          <button type="button" class="hv-retry" @click="j.load()">Reintentar</button>
+        </section>
+        <section v-else-if="j.allDone.value" class="hv-done" aria-label="Jornada completa">
+          <span class="hv-done-ic" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="hv-done-t">Jugaste los {{ j.total.value }} de hoy</span>
+            <span class="hv-done-s">{{ j.wins.value }} {{ j.wins.value === 1 ? 'ganado' : 'ganados' }} · nuevos en <b class="tabular-nums">{{ j.resetText.value }}</b></span>
+          </span>
+          <RouterLink to="/play/points" class="hv-done-l">Ver</RouterLink>
+        </section>
+        <section v-else class="hv-quick" aria-label="Acceso rápido">
+          <div class="hv-head">
+            <h2 class="hv-h">Te faltan hoy</h2>
+            <RouterLink to="/play/points" class="hv-all">Ver los {{ j.state.games.length }} juegos<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></RouterLink>
+          </div>
+          <div class="hv-posters">
+            <RouterLink v-for="g in quickList.slice(0, 3)" :key="g.slug" :to="toChallenge(g.slug)" class="hv-poster" :aria-label="`${g.name}: jugar`">
+              <GamePoster :slug="g.slug" :name="g.name" :streak="j.state.streaks[g.slug] || 0" />
+            </RouterLink>
+          </div>
+          <button type="button" class="hv-play" :aria-label="quickNext ? `Jugar rápido: ${quickNext.name}` : 'Jugar rápido'" @click="playQuick">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>JUGAR RÁPIDO
+          </button>
+        </section>
+
+        <HomeCompeticion />
+        <HomeTiles :tiles="homeTiles" :loading="home.loading" />
+      </div>
+
+      <div v-else class="relative z-10 lg:max-w-6xl lg:mx-auto px-0 sm:px-6 -mt-4 lg:mt-0 pt-0 sm:pt-4 lg:pt-8 mb-10 lg:mb-20 lg:grid lg:grid-cols-[340px_minmax(0,1fr)] lg:gap-6 lg:items-start lg:pt-8">
 
         <!-- Columna izquierda: Hero + Misión de hoy + Pase, sticky en desktop -->
-        <div class="flex flex-col gap-6 lg:sticky lg:top-24">
-          <!-- Hero: anillo de progreso + racha + stats de un vistazo -->
-          <div class="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-slate-900 via-slate-900/70 to-slate-800/40 p-6 sm:p-8 shadow-xl shadow-black/30">
+        <div class="flex flex-col gap-5 lg:gap-6 lg:sticky lg:top-24">
+          <!-- JUGAR RÁPIDO: primero de todo (mobile y desktop). Espera al nivel
+               real para no ofrecer un juego todavía bloqueado. -->
+          <QuickPlayHero v-if="!home.loading" :level="Number(home.level) || 1" />
+          <div v-else class="h-[236px] rounded-3xl border border-amber-400/20 bg-white/[0.03] animate-pulse"></div>
+          <HomeCompeticion />
+
+          <!-- Hero de perfil: solo desktop. En mobile nivel/racha/avatar ya
+               están en la top bar del shell. -->
+          <div class="hidden lg:block relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-slate-900 via-slate-900/70 to-slate-800/40 p-6 sm:p-8 shadow-xl shadow-black/30">
             <div class="pointer-events-none absolute -top-16 -right-16 w-64 h-64 rounded-full opacity-20" style="background: radial-gradient(circle, rgba(99,102,241,0.5), transparent 70%);"></div>
             <div class="pointer-events-none absolute -bottom-16 -left-16 w-64 h-64 rounded-full opacity-10" style="background: radial-gradient(circle, rgba(168,85,247,0.45), transparent 70%);"></div>
             <div class="relative flex flex-col items-center text-center">
@@ -450,11 +535,13 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
                   :icon-glyph="home.iconGlyph"
                   :icon-bg="home.iconBg"
                   :frame-premium="home.framePremium"
+                  :level="home.level"
+                  :streak="home.frameStreak"
                 />
-                <div v-if="home.dailyStreak > 0" class="absolute -top-2 -right-2 flex items-center gap-0.5 rounded-full bg-slate-950 ring-2 ring-amber-400/60 px-2 py-1 shadow-lg">
+                <RouterLink v-if="home.dailyStreak > 0" to="/racha" :aria-label="`Racha de ${home.dailyStreak} días: ver tu racha`" class="absolute -top-2 -right-2 flex items-center gap-0.5 rounded-full bg-slate-950 ring-2 ring-amber-400/60 px-2 py-1 shadow-lg hover:ring-amber-300 transition">
                   <svg class="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="currentColor"><path d="M12 23c-3.6 0-8-3.1-8-8.5C4 9 8 4 11.5 1c.2-.1.4-.1.5 0 .2.1.2.3.1.5C11 4 14 6 14 6s1-1.5 1.5-4c0-.2.2-.3.4-.3s.3.1.4.3C18 5 20 9 20 14.5 20 19.9 15.6 23 12 23z"/></svg>
                   <span class="text-amber-300 font-extrabold text-xs leading-none">{{ home.dailyStreak }}</span>
-                </div>
+                </RouterLink>
               </div>
 
               <div class="mt-2.5 flex flex-col items-center gap-1.5">
@@ -489,7 +576,7 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
 
               <RouterLink to="/play/points" class="mt-5 w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-500 px-8 py-3.5 font-bold text-white text-base shadow-lg shadow-indigo-500/30 transition-all hover:scale-105 hover:shadow-indigo-500/50 active:scale-95">
                 <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
-                Jugar ahora
+                Ver todos los juegos
               </RouterLink>
             </div>
           </div>
@@ -524,6 +611,22 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
             </div>
           </RouterLink>
 
+          <!-- Sobre del día (teaser): se abre en el Centro de recompensas -->
+          <RouterLink to="/rewards#sobre-del-dia" class="envelope-teaser group flex items-center gap-3.5 rounded-2xl border p-4 min-h-[76px] transition active:scale-[.98]"
+            :class="envelope.available ? 'border-amber-400/40 bg-amber-500/[0.08]' : 'border-white/10 bg-white/[0.03]'">
+            <span class="relative w-12 h-12 shrink-0 grid place-items-center rounded-xl" :class="envelope.available ? 'bg-amber-400/20 text-amber-300 env-wiggle' : 'bg-white/5 text-slate-500'">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-6 h-6"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>
+              <span v-if="envelope.available" class="absolute -top-1 -right-1 h-3 w-3 rounded-full bg-rose-500 ring-2 ring-[#0b1220]"></span>
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block font-display font-bold text-white text-[15px]">Sobre del día</span>
+              <span class="block text-[12px]" :class="envelope.available ? 'text-amber-200/90' : 'text-slate-400'">
+                {{ envelope.loading ? 'Revisando…' : (envelope.available ? '¡Listo para abrir! Tocá para reclamarlo' : 'Ya lo abriste. Volvé mañana por otro') }}
+              </span>
+            </span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="h-5 w-5 text-slate-500 group-hover:translate-x-0.5 transition-transform"><path d="M9 6l6 6-6 6"/></svg>
+          </RouterLink>
+
           <!-- Pase de Batalla: card real del pase (teaser + modal + datos propios). min-h reserva espacio (CLS) -->
           <div class="min-h-[200px]">
             <MonthlyPass compact />
@@ -531,9 +634,9 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
         </div>
 
         <!-- Columna derecha: Jugá hoy, Top jugador, Planes -->
-        <div class="flex flex-col gap-12 mt-10 lg:mt-0 min-w-0">
-          <!-- Jugá hoy: rail en mobile/tablet, grid en desktop (hay lugar para verlos todos) -->
-          <div>
+        <div class="flex flex-col gap-10 lg:gap-12 mt-8 lg:mt-0 min-w-0">
+          <!-- Jugá hoy: grid en desktop (en mobile lo reemplaza la jornada de arriba) -->
+          <div class="hidden lg:block">
             <div class="flex items-center justify-between gap-3 mb-6">
               <h2 class="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">Jugá hoy</h2>
               <RouterLink to="/play/points" class="group inline-flex items-center gap-1 text-xs font-medium text-slate-400 hover:text-violet-400 transition-colors">
@@ -553,8 +656,8 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
                     :unlocked="isGameUnlocked(g.slug, home.level)"
                     :unlock-level="getGameUnlockLevel(g.slug)"
                     :user-level="Number(home.level) || 1"
-                    :availability="state.availability[g.slug]"
-                    :streak="state.streaks[g.slug] || 0"
+                    :availability="j.state.availability[g.slug]"
+                    :streak="j.state.streaks[g.slug] || 0"
                     :to="toChallenge(g.slug)"
                   />
                 </div>
@@ -565,11 +668,13 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
           <!-- Top jugador -->
           <TopJugadorCard :spotlight="spotlight" :is-authenticated="true" @set-period="setSpotlightPeriod" />
 
-          <!-- Partidos de hoy -->
-          <TodayMatchesGrid :matches="todayMatches" :loading="state.loadingTicker" />
+          <!-- Partidos de hoy: en desktop acá; en mobile se mudó a Social → Fútbol -->
+          <div class="hidden lg:block">
+            <TodayMatchesGrid :matches="todayMatches" :loading="loadingMatches" />
+          </div>
 
-          <!-- Planes -->
-          <div>
+          <!-- Planes: solo desktop. En mobile están en la hoja de ajustes (Premium · Planes) y la Tienda. -->
+          <div class="hidden lg:block">
             <h2 class="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight mb-6">Mejorá tu plan</h2>
             <div v-if="sortedPlans.length" class="grid grid-cols-1 md:grid-cols-3 gap-6">
               <PlanCard v-for="plan in sortedPlans" :key="plan.slug" :plan="plan" :current-plan="currentPlan" @subscribe="goToPricing" />
@@ -591,10 +696,10 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
    viewport. Ver comentario de .full-bleed en MatchTicker.vue: --fb-shift
    corrige el corrimiento que introduce el gutter de la sidebar de amigos. */
 .hero-fullbleed {
-  width: 100vw;
+  width: var(--fb-w, 100vw);
   position: relative;
   left: 50%;
-  margin-left: calc(-50vw + var(--fb-shift, 0px));
+  margin-left: calc(var(--fb-w, 100vw) / -2 + var(--fb-shift, 0px));
 }
 /* Fondo del hero de invitado: usado siempre (video, si hay, se superpone encima) */
 .hero-aurora {
@@ -647,7 +752,45 @@ onUnmounted(() => { if (pollTimer) clearInterval(pollTimer) })
 .hero-fade-out {
   background: linear-gradient(180deg, transparent 0%, #0b1220 90%);
 }
+/* CTA "Jugar sin cuenta": botón dorado gordo, mismo lenguaje que JUGAR RÁPIDO */
+.guest-play-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 60px; padding: 0 28px; border-radius: 18px;
+  font-family: var(--font-display); font-weight: 900; font-size: 19px; letter-spacing: .02em; color: #1c1206;
+  background: linear-gradient(180deg, #fff3b0 0%, #fcd34d 38%, #f59e0b 100%);
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.7), 0 6px 0 #92400e, 0 14px 30px rgba(245,158,11,.4);
+  transition: transform .1s ease, box-shadow .1s ease;
+  animation: guest-pulse 1.9s ease-in-out infinite;
+}
+.guest-play-btn:active { transform: translateY(4px); box-shadow: inset 0 2px 0 rgba(255,255,255,.7), 0 2px 0 #92400e, 0 8px 18px rgba(245,158,11,.35); }
+@keyframes guest-pulse { 50% { transform: scale(1.03); } }
+.career-card { background: radial-gradient(120% 90% at 80% 0%, rgba(251,191,36,.35), transparent 60%), linear-gradient(160deg, #1e293b, #0b1220); }
+.env-wiggle { animation: env-wiggle 2.8s ease-in-out infinite; }
+@keyframes env-wiggle { 0%, 80%, 100% { transform: rotate(0); } 85% { transform: rotate(-8deg); } 90% { transform: rotate(7deg); } 95% { transform: rotate(-4deg); } }
+/* ══ Inicio V4 (mobile) ══ */
+.home-v4 { display: flex; flex-direction: column; gap: 16px; margin: -28px -10px 0; padding-bottom: 8px; color: #f1f5f9; }
+.hv-quick { display: flex; flex-direction: column; gap: 10px; }
+.hv-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.hv-h { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 18px; color: #fff; }
+.hv-all { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; font-size: 13px; font-weight: 700; color: #fbbf24; text-decoration: none; }
+.hv-posters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.hv-poster { display: block; border-radius: 14px; text-decoration: none; transition: transform .12s ease; }
+.hv-poster:active { transform: scale(.97); }
+.hv-poster:focus-visible { outline: 2px solid #fcd34d; outline-offset: 2px; }
+.hv-play { min-height: 54px; border: 0; border-radius: 16px; background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 100%); border-bottom: 4px solid #b45309; color: #1c1206; display: flex; align-items: center; justify-content: center; gap: 8px; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 24px; letter-spacing: 1px; cursor: pointer; animation: hv-pulse 2s ease-in-out infinite; -webkit-tap-highlight-color: transparent; }
+.hv-play:active { transform: translateY(2px); border-bottom-width: 2px; }
+@keyframes hv-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, .45); } 50% { box-shadow: 0 0 0 8px rgba(251, 191, 36, 0); } }
+.hv-sk { aspect-ratio: 4 / 5; border-radius: 14px; background: rgba(255, 255, 255, .05); animation: hv-sk 1.4s ease-in-out infinite; }
+.hv-sk-btn { aspect-ratio: auto; height: 54px; border-radius: 16px; }
+@keyframes hv-sk { 50% { opacity: .5; } }
+.hv-done { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 12px; border-radius: 16px; border: 1px solid rgba(52, 211, 153, .3); background: linear-gradient(135deg, rgba(34, 197, 94, .16), #111a2e 60%); }
+.hv-done-ic { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; background: #22c55e; color: #fff; }
+.hv-done-t { display: block; font-family: var(--font-shout); font-weight: 800; font-size: 19px; line-height: 1; text-transform: uppercase; color: #fff; }
+.hv-done-s { display: block; margin-top: 3px; font-size: 12px; color: #cbd5e1; }
+.hv-done-s b { color: #fde68a; }
+.hv-done-l, .hv-retry { min-height: 44px; min-width: 44px; padding: 0 12px; display: grid; place-items: center; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .05); color: #e2e8f0; font-weight: 700; font-size: 13px; text-decoration: none; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .hero-aurora::before, .hero-aurora::after { animation: none; }
+  .guest-play-btn, .env-wiggle, .hv-play, .hv-sk { animation: none; }
 }
 </style>

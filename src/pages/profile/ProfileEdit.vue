@@ -54,7 +54,7 @@ export default {
         alert(error?.message || 'No se pudo guardar el perfil')
       }
       this.loading = false;
-    }
+    },
   },
   mounted() {
     let initialized = false
@@ -196,6 +196,15 @@ export default {
       <!-- redireccionamos a perfil -->
       <AppButton type="submit">Guardar cambios</AppButton>
         </form>
+
+        <!-- Zona de peligro: borrar cuenta (requisito de Apple) → pantalla propia con explicación y confirmación. -->
+        <section class="mt-10 rounded-xl border border-red-500/30 bg-red-500/5 p-4" aria-labelledby="danger-zone-title">
+          <h2 id="danger-zone-title" class="text-sm font-semibold text-red-300">Zona de peligro</h2>
+          <p class="mt-1 text-sm text-slate-400">Borrar tu cuenta elimina para siempre tu progreso, tus monedas y tu vestuario.</p>
+          <RouterLink to="/cuenta/borrar" class="mt-3 inline-flex min-h-[44px] items-center rounded-lg border border-red-500/50 px-3 text-sm font-medium text-red-300 hover:bg-red-500/10 transition">
+            Borrar mi cuenta
+          </RouterLink>
+        </section>
       </template>
     </CosmeticsCollection>
   </div>

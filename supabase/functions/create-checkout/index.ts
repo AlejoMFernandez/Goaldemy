@@ -25,7 +25,31 @@ serve(async (req) => {
       })
     }
 
-    const { plan_slug, provider, billing_email } = await req.json()
+    const { plan_slug, provider, billing_email, period, product_id } = await req.json()
+    const frontendUrlEarly = Deno.env.get('FRONTEND_URL') || 'http://localhost:5173'
+
+    // Compra suelta (pack de Balones, pack de inicio, Platea) con Mercado Pago Checkout Pro.
+    // El precio sale de iap_products (servidor), nunca del cliente.
+    if (product_id) {
+      const adminDb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+      const { data: prod } = await adminDb.from('iap_products').select('*').eq('product_id', String(product_id)).eq('active', true).maybeSingle()
+      if (!prod || prod.kind === 'subscription' || !prod.price_ars) {
+        return new Response(JSON.stringify({ error: 'Producto no disponible en la web' }), {
+          status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      if (prod.kind === 'starter') {
+        const { data: flag } = await adminDb.from('user_purchase_flags').select('flag').eq('user_id', user.id).eq('flag', 'starter_pack').maybeSingle()
+        if (flag) {
+          return new Response(JSON.stringify({ error: 'Ya compraste el pack de inicio' }), {
+            status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          })
+        }
+      }
+      const url = await createMercadoPagoPreference(prod, user, frontendUrlEarly)
+      return new Response(JSON.stringify({ url }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
+    }
+
     if (!plan_slug || !provider) {
       return new Response(JSON.stringify({ error: 'Faltan parámetros' }), {
         status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -63,9 +87,9 @@ serve(async (req) => {
     let checkoutUrl = ''
 
     if (provider === 'mercadopago') {
-      checkoutUrl = await createMercadoPagoCheckout(plan, user, frontendUrl, payerEmail)
+      checkoutUrl = await createMercadoPagoCheckout(plan, user, frontendUrl, payerEmail, period === 'annual')
     } else if (provider === 'stripe') {
-      checkoutUrl = await createStripeCheckout(plan, user, frontendUrl)
+      checkoutUrl = await createStripeCheckout(plan, user, frontendUrl, period === 'annual')
     } else {
       return new Response(JSON.stringify({ error: 'Proveedor inválido' }), {
         status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -83,16 +107,17 @@ serve(async (req) => {
   }
 })
 
-async function createMercadoPagoCheckout(plan: any, user: any, frontendUrl: string, payerEmail: string) {
+async function createMercadoPagoCheckout(plan: any, user: any, frontendUrl: string, payerEmail: string, annual = false) {
   const accessToken = Deno.env.get('MERCADOPAGO_ACCESS_TOKEN')
   if (!accessToken) throw new Error('MERCADOPAGO_ACCESS_TOKEN no configurado')
+  if (annual && !plan.price_ars_annual) throw new Error('El plan anual todavía no está disponible')
 
   const body = {
-    reason: `Fulvo ${plan.name}`,
+    reason: `Fulvo ${plan.name}${annual ? ' anual' : ''}`,
     auto_recurring: {
-      frequency: 1,
+      frequency: annual ? 12 : 1,
       frequency_type: 'months',
-      transaction_amount: plan.price_ars / 100,
+      transaction_amount: (annual ? plan.price_ars_annual : plan.price_ars) / 100,
       currency_id: 'ARS',
     },
     payer_email: payerEmail,
@@ -115,11 +140,11 @@ async function createMercadoPagoCheckout(plan: any, user: any, frontendUrl: stri
   return data.init_point
 }
 
-async function createStripeCheckout(plan: any, user: any, frontendUrl: string) {
+async function createStripeCheckout(plan: any, user: any, frontendUrl: string, annual = false) {
   const secretKey = Deno.env.get('STRIPE_SECRET_KEY')
   if (!secretKey) throw new Error('STRIPE_SECRET_KEY no configurado')
 
-  const stripePriceId = plan.stripe_price_id
+  const stripePriceId = annual ? plan.stripe_price_id_annual : plan.stripe_price_id
   if (!stripePriceId) throw new Error('stripe_price_id no configurado para este plan')
 
   const params = new URLSearchParams({
@@ -148,4 +173,34 @@ async function createStripeCheckout(plan: any, user: any, frontendUrl: string) {
   if (!res.ok) throw new Error(data.error?.message || 'Error creando sesión de Stripe')
 
   return data.url
+}
+
+/** Pago único (Checkout Pro). El webhook (tópico 'payment') acredita al aprobarse. */
+async function createMercadoPagoPreference(prod: any, user: any, frontendUrl: string) {
+  const accessToken = Deno.env.get('MERCADOPAGO_ACCESS_TOKEN')
+  if (!accessToken) throw new Error('MERCADOPAGO_ACCESS_TOKEN no configurado')
+  const title = prod.kind === 'balones' ? `FULVO · ${prod.balones} Balones de Oro`
+    : prod.kind === 'starter' ? 'FULVO · Pack de inicio'
+    : prod.kind === 'platea' ? 'FULVO · Platea del mes' : 'FULVO'
+  const body = {
+    items: [{ id: prod.product_id, title, quantity: 1, unit_price: prod.price_ars / 100, currency_id: 'ARS' }],
+    payer: { email: user.email },
+    external_reference: JSON.stringify({ user_id: user.id, product_id: prod.product_id }),
+    notification_url: `${Deno.env.get('SUPABASE_URL')}/functions/v1/payment-webhook?provider=mercadopago`,
+    back_urls: {
+      success: `${frontendUrl}/tienda?result=mp`,
+      pending: `${frontendUrl}/tienda?result=pending`,
+      failure: `${frontendUrl}/tienda?result=cancelled`,
+    },
+    auto_return: 'approved',
+    statement_descriptor: 'FULVO',
+  }
+  const res = await fetch('https://api.mercadopago.com/checkout/preferences', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}` },
+    body: JSON.stringify(body),
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.message || 'Error creando el pago en MP')
+  return data.init_point
 }

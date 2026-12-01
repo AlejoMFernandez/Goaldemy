@@ -8,14 +8,23 @@
  *  - Arriba de todo: MI perfil (avatar equipado + nivel/XP + acciones). El avatar
  *    lleva al perfil (con hover que lo deja claro).
  *  - Debajo: mis amigos (jugando → en línea → desconectados) con presencia en vivo.
- *  - Chat 1-a-1 integrado.
+ *  - Chat 1-a-1 integrado, con moderación (services/moderation.js): menú ⋯ con
+ *    Bloquear/Desbloquear y Reportar usuario; tocar un mensaje del otro muestra
+ *    "Reportar mensaje" (ReportSheet). Sin el SQL de moderación → no aparece.
  *  - Abajo de todo: accesos rápidos (Desafíos, Reportar bug).
- *  - Mobile (<lg): botón flotante → drawer con el mismo contenido.
+ *  - Mobile (<lg): ya NO hay cluster flotante (tapaba contenido y competía con
+ *    la tab bar). La lista/chat vive embebida en /social → Amigos (prop
+ *    `embedded`), "Reportar un problema" y "Desafíos" se piden desde la hoja de
+ *    ajustes (shell-state). El panel full-screen sigue abriéndose al tocar un
+ *    toast de DM.
+ *  - embedded: renderiza SOLO el panel lista/chat, inline (sin rail, sin
+ *    modales, sin canal realtime propio → el dock global sigue siendo el único
+ *    que escucha DMs y tira toasts).
  */
 import { subscribeToAuthStateChanges, logout } from '../services/auth'
 import { listConnections } from '../services/connections'
 import { getPublicProfilesByIds, getPublicProfile } from '../services/user-profiles'
-import { getEquippedCosmeticsBatch, getEquippedCosmetics, rarity } from '../services/cosmetics'
+import { getEquippedCosmeticsBatch, getEquippedCosmetics, rarity, titleClass } from '../services/cosmetics'
 import { presenceState } from '../services/presence'
 import { friendlyNameForSlug } from '../services/games'
 import { getUserLevel, computeProgressPercentSync, fetchLevelThresholds } from '../services/xp'
@@ -27,20 +36,23 @@ import {
 } from '../services/direct-messages'
 import { formatTimeOnly, formatDayLabel } from '../services/formatters'
 import { supabase } from '../services/supabase'
-import { pushErrorToast, pushSuccessToast, pushDmToast } from '../stores/notifications'
+import { pushErrorToast, pushSuccessToast, pushDmToast, pushInfoToast } from '../stores/notifications'
 import { normalizeSearch } from '../services/text'
 import { playNotifySound } from '../services/sounds'
 import { setSidebarUser, sidebarState } from '../stores/sidebar'
+import { shellState } from './shell/shell-state'
 import UserAvatar from './common/UserAvatar.vue'
 import ChallengesModal from './rewards/ChallengesModal.vue'
 import ProfileHoverCard from './profile/ProfileHoverCard.vue'
-
-let unsubscribeAuth = () => {}
-let unsubscribeDM = () => {}
+import ReportSheet from './social/ReportSheet.vue'
+import { isModerationAvailable, isBlockedSync, blockUser, unblockUser, MASKED_NOTICE } from '../services/moderation'
 
 export default {
   name: 'FriendsDock',
-  components: { UserAvatar, ChallengesModal, ProfileHoverCard },
+  components: { UserAvatar, ChallengesModal, ProfileHoverCard, ReportSheet },
+  props: {
+    embedded: { type: Boolean, default: false },
+  },
   data() {
     return {
       user: { id: null, email: null, avatar_url: null, display_name: null },
@@ -71,6 +83,14 @@ export default {
       messages: [],
       newMessage: { content: '' },
       chatLoading: false,
+      // Moderación del chat
+      modAvailable: false,
+      peerBlocked: false,
+      blockBusy: false,
+      chatMenuOpen: false,
+      blockConfirmOpen: false,
+      selectedMsgId: null,
+      report: { open: false, messageId: null, preview: '' },
       // Realtime
       _rtChannel: null,
       _notifInterval: null,
@@ -84,6 +104,9 @@ export default {
       headerH: 72,
       sidebarGapPx: 44, // 80 (muy corta) -> 24 (muy larga) -> 34 -> 44: +10px más de aire de cada lado
       retentionInfoOpen: false,
+      shellState,
+      _unsubAuth: null,
+      _unsubDM: null,
     }
   },
   computed: {
@@ -92,12 +115,13 @@ export default {
     // chicas, así que no se muestra ahí.
     hideMobileDock() { return !!this.$route?.meta?.immersive },
     openChatRequest() { return sidebarState.openChatRequest },
+    panelOpen() { return this.embedded || this.mobileOpen },
     sidebarTopPx() { return (this.headerH + this.sidebarGapPx) + 'px' },
     sidebarBottomPx() { return this.sidebarGapPx + 'px' },
     presence() { return presenceState.value },
     selfName() { return this.user?.display_name || this.user?.email || 'Jugador' },
     selfInitial() { return (this.selfName.trim()[0] || '?').toUpperCase() },
-    selfTitleClass() { return this.selfCos?.titlePremium ? 'title-premium-anim' : rarity(this.selfCos?.titleRarity).text },
+    selfTitleClass() { return titleClass(this.selfCos?.titleRarity, this.selfCos?.titlePremium) },
     level() { return this.levelInfo?.level ?? 1 },
     xpNow() { return this.levelInfo?.xp_total ?? 0 },
     levelPct() { return computeProgressPercentSync(this.levelInfo) || 0 },
@@ -159,8 +183,19 @@ export default {
   watch: {
     // Click en un toast de DM (o cualquier otro disparador externo) → abrir ese chat.
     openChatRequest(req) {
-      if (req?.peerId) this.openFromRail(req.peerId)
+      if (this.embedded) return
+      if (!req?.peerId) return
+      // Mobile (shell nuevo): el chat es una pantalla completa → /messages/:id.
+      if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1023px)').matches) {
+        this.$router.push(`/messages/${req.peerId}`)
+        return
+      }
+      this.openFromRail(req.peerId)
     },
+    // Pedidos desde la hoja de ajustes del shell mobile.
+    'shellState.bugRequest'() { if (!this.embedded) this.bugOpen = true },
+    'shellState.challengesRequest'() { if (!this.embedded) this.challengesOpen = true },
+    activePeerId(id) { if (this.embedded) shellState.embeddedChatPeer = (this.view === 'chat' ? id : null) },
   },
   methods: {
     formatTimeOnly,
@@ -173,6 +208,8 @@ export default {
         frameKey: c.frameKey || 'none',
         iconGlyph: c.iconGlyph || '',
         iconBg: c.iconBg || 'emerald',
+        streak: c.dailyStreak || 0,
+        level: c.frameLevel ?? null,
       }
     },
     statusDot(status) {
@@ -186,6 +223,7 @@ export default {
       else if (this.view === 'chat') { this.view = 'list'; this.detachChatRealtime() }
     },
     closeMobile() {
+      if (this.embedded) { if (this.view === 'chat') this.backToList(); return }
       this.mobileOpen = false
       if (this.view === 'chat') { this.view = 'list'; this.detachChatRealtime() }
     },
@@ -201,7 +239,9 @@ export default {
       } catch { this.headerH = 72 }
     },
     onDocumentPointerDown(e) {
-      if (!this.mobileOpen) return
+      if (this.embedded || !this.mobileOpen) return
+      // La hoja de reporte vive en <body>: tocarla no tiene que cerrar el dock.
+      if (this.report.open) return
       try {
         const panel = this.$refs.dockPanel
         const toggles = [this.$refs.desktopToggleBtn, this.$refs.mobileToggleBtn].filter(Boolean)
@@ -303,7 +343,9 @@ export default {
       this.activePeerId = peerId
       this.query = ''
       this.retentionInfoOpen = false
+      this.resetModUi()
       await this.loadPeerProfile(peerId)
+      await this.refreshModeration()
       await this.loadConversation()
       this.attachChatRealtime()
     },
@@ -313,8 +355,51 @@ export default {
       this.activePeer = { id: null }
       this.messages = []
       this.newMessage.content = ''
+      this.resetModUi()
       this.detachChatRealtime()
       this.loadThreads()
+    },
+    // ─── Moderación ───
+    resetModUi() { this.chatMenuOpen = false; this.blockConfirmOpen = false; this.selectedMsgId = null; this.peerBlocked = false },
+    async refreshModeration() {
+      try { this.modAvailable = await isModerationAvailable() } catch { this.modAvailable = false }
+      this.peerBlocked = this.modAvailable && isBlockedSync(this.activePeerId)
+    },
+    peerFirstName() { return String(this.activePeer.display_name || this.activePeer.email || 'este usuario').split(' ')[0] },
+    selectMsg(m) {
+      if (!this.modAvailable || this.isOwn(m) || m.optimistic) return
+      this.selectedMsgId = this.selectedMsgId === m.id ? null : m.id
+    },
+    openReport(m = null) {
+      this.chatMenuOpen = false
+      this.selectedMsgId = null
+      this.report = { open: true, messageId: m?.id || null, preview: m?.content || '' }
+    },
+    onReported({ blocked }) {
+      if (blocked) { this.peerBlocked = true; this.messages = this.messages.filter(m => this.isOwn(m)) }
+    },
+    askBlock() { this.chatMenuOpen = false; this.blockConfirmOpen = true },
+    async doBlock() {
+      if (this.blockBusy || !this.activePeerId) return
+      this.blockBusy = true
+      const res = await blockUser(this.activePeerId)
+      this.blockBusy = false
+      this.blockConfirmOpen = false
+      if (!res.ok) { pushErrorToast('No pudimos bloquearlo. Probá de nuevo.'); return }
+      this.peerBlocked = true
+      this.messages = this.messages.filter(m => this.isOwn(m))
+      pushInfoToast(`Bloqueaste a ${this.peerFirstName()}. Lo podés desbloquear desde Ajustes.`)
+      this.loadThreads()
+    },
+    async doUnblock() {
+      if (this.blockBusy || !this.activePeerId) return
+      this.chatMenuOpen = false
+      this.blockBusy = true
+      const res = await unblockUser(this.activePeerId)
+      this.blockBusy = false
+      if (!res.ok) { pushErrorToast('No pudimos desbloquearlo. Probá de nuevo.'); return }
+      this.peerBlocked = false
+      await this.loadConversation()
     },
     async loadPeerProfile(id) {
       try { const { data } = await getPublicProfile(id); this.activePeer = data ? { ...data, id } : { id } }
@@ -335,13 +420,14 @@ export default {
     },
     scrollChatToBottom() { const el = this.$refs.chatContainer; if (el) el.scrollTop = el.scrollHeight },
     attachChatRealtime() {
-      if (unsubscribeDM) { try { unsubscribeDM() } catch {} }
+      if (this._unsubDM) { try { this._unsubDM() } catch {} }
       const peerId = this.activePeerId
-      unsubscribeDM = subscribeConversation(peerId, {
+      this._unsubDM = subscribeConversation(peerId, {
         onInsert: async (row) => {
           const a = row.sender_id, b = row.recipient_id
           const ok = (a === this.user.id && b === peerId) || (a === peerId && b === this.user.id)
           if (!ok) return
+          if (this.messages.some(m => m.id === row.id)) return // ya lo reconcilió handleSubmit
           if (row.sender_id === this.user.id && row.recipient_id === peerId) {
             const idx = this.messages.findIndex(m => m.optimistic && !m.failed && m.content === row.content)
             if (idx !== -1) this.messages.splice(idx, 1, { ...row })
@@ -359,7 +445,7 @@ export default {
         },
       })
     },
-    detachChatRealtime() { if (unsubscribeDM) { try { unsubscribeDM() } catch {} } },
+    detachChatRealtime() { if (this._unsubDM) { try { this._unsubDM() } catch {} this._unsubDM = null } },
     isOwn(m) { return !!m && (m.sender_id === this.user.id || m.email === this.user.email) },
     async handleSubmit() {
       const raw = this.newMessage.content || ''
@@ -373,7 +459,17 @@ export default {
       await this.$nextTick()
       this.scrollChatToBottom()
       this.newMessage.content = ''
-      try { await sendDirectMessage(this.activePeer.id, trimmed) }
+      try {
+        // Reemplaza el optimista por la fila real: si el servidor tapó palabras
+        // con ****, el texto ya no coincide y antes el mensaje quedaba duplicado.
+        const res = await sendDirectMessage(this.activePeer.id, trimmed)
+        const idx = this.messages.findIndex(m => m.id === temp.id)
+        if (res?.row && idx !== -1) {
+          if (this.messages.some(m => m.id === res.row.id)) this.messages.splice(idx, 1)
+          else this.messages.splice(idx, 1, { ...res.row })
+        }
+        if (res?.masked) pushInfoToast(MASKED_NOTICE)
+      }
       catch (e) {
         const idx = this.messages.findIndex(m => m.id === temp.id)
         if (idx !== -1) this.messages[idx].failed = true
@@ -399,7 +495,7 @@ export default {
     maybeToastIncomingDm(row) {
       if (!row?.sender_id) return
       const viewingThisChat = this.mobileOpen && this.view === 'chat' && this.activePeerId === row.sender_id
-      if (viewingThisChat) return
+      if (viewingThisChat || shellState.embeddedChatPeer === row.sender_id) return
       const friend = (this.friends || []).find(f => f.id === row.sender_id)
       const c = this.cos[row.sender_id] || {}
       pushDmToast({
@@ -410,25 +506,30 @@ export default {
         frameKey: c.frameKey || 'none',
         iconGlyph: c.iconGlyph || '',
         iconBg: c.iconBg || 'emerald',
+        level: c.frameLevel ?? null,
+        streak: c.dailyStreak || 0,
         initial: this.initial({ name: friend?.display_name || friend?.email }),
       })
     },
   },
   async mounted() {
-    document.addEventListener('mousedown', this.onDocumentPointerDown)
-    this.measureHeader()
-    window.addEventListener('resize', this.measureHeader)
-    unsubscribeAuth = subscribeToAuthStateChanges(async (u) => {
+    if (!this.embedded) {
+      document.addEventListener('mousedown', this.onDocumentPointerDown)
+      this.measureHeader()
+      window.addEventListener('resize', this.measureHeader)
+    }
+    this._unsubAuth = subscribeToAuthStateChanges(async (u) => {
       this.user = u || { id: null }
-      setSidebarUser(!!this.user?.id)
-      if (this.user?.id) { await this._doRefresh(); this.loadSelf(); this.setupDmRealtime() }
+      if (!this.embedded) setSidebarUser(!!this.user?.id)
+      if (this.user?.id) { await this._doRefresh(); if (!this.embedded) { this.loadSelf(); this.setupDmRealtime() } }
       else { this.friends = []; this.threads = []; this.cos = {}; this.levelInfo = null }
     })
   },
   unmounted() {
     document.removeEventListener('mousedown', this.onDocumentPointerDown)
     window.removeEventListener('resize', this.measureHeader)
-    try { unsubscribeAuth() } catch {}
+    try { this._unsubAuth?.() } catch {}
+    if (this.embedded) shellState.embeddedChatPeer = null
     try { this._rtChannel?.unsubscribe?.() } catch {}
     try { clearInterval(this._notifInterval) } catch {}
     if (this._debounceTimer) clearTimeout(this._debounceTimer)
@@ -443,7 +544,7 @@ export default {
          Ya NO es una columna full-height: es una card centrada verticalmente y
          separada del borde (right-3) para dejar la barra de scroll de la página
          totalmente libre a su derecha. Flota sobre el contenido. -->
-    <div class="hidden lg:flex fixed right-5 z-30 w-[58px] flex-col items-center rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 shadow-2xl py-2"
+    <div v-if="!embedded" class="hidden lg:flex fixed right-5 z-30 w-[58px] flex-col items-center rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 shadow-2xl py-2"
       :style="{ top: sidebarTopPx, bottom: sidebarBottomPx }">
       <!-- Abrir lista completa -->
       <button ref="desktopToggleBtn" @click="toggleMobile" title="Ver amigos" class="relative mb-1 h-10 w-10 grid place-items-center rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition">
@@ -457,7 +558,7 @@ export default {
           @mouseenter="onRailHover(r, $event)" @mouseleave="clearRailHover"
           class="relative shrink-0 hover:scale-110 transition" :class="r.status==='offline' ? 'opacity-60 hover:opacity-100' : ''">
           <UserAvatar :size="42" :glow="false" v-bind="avatarPropsFor(r)" />
-          <span class="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
+          <span class="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
           <span v-if="r.unread > 0" class="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold grid place-items-center">{{ r.unread > 9 ? '9+' : r.unread }}</span>
         </button>
       </div>
@@ -473,33 +574,18 @@ export default {
       </div>
     </div>
 
-    <!-- ───────── Mobile: cluster flotante (desafíos + bug + amigos) ─────────
-         Se esconde entero mientras el panel está abierto: en mobile el panel pasa
-         a ocupar TODA la pantalla (ver más abajo), así que este cluster flotando
-         arriba tapa el compose bar del chat. El panel ya trae su propio cierre
-         (X en la lista, Volver en el chat) — igual que cualquier chat full-screen. -->
-    <div v-if="!mobileOpen && !hideMobileDock" class="lg:hidden fixed bottom-5 right-4 z-40 flex flex-col items-center gap-2.5">
-      <button @click="challengesOpen = true" title="Desafíos" class="h-11 w-11 grid place-items-center rounded-full border border-white/15 bg-slate-800/90 text-amber-300 shadow-xl hover:brightness-110 transition active:scale-95">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v10H4V12"/><path d="M2 7h20v5H2z"/><path d="M12 22V7"/><path d="M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z"/></svg>
-      </button>
-      <button @click="bugOpen = true" title="Reportar bug" class="h-11 w-11 grid place-items-center rounded-full border border-white/15 bg-slate-800/90 text-slate-300 shadow-xl hover:brightness-110 transition active:scale-95">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5"><path d="M8 2l1.5 2.5M16 2l-1.5 2.5"/><rect x="7" y="6" width="10" height="12" rx="5"/><path d="M12 10v6M4 10h3M17 10h3M4 15h3M17 15h3M5 20l2.5-2M19 20l-2.5-2"/></svg>
-      </button>
-      <button ref="mobileToggleBtn" @click="toggleMobile" title="Amigos" class="relative h-14 w-14 rounded-full grid place-items-center bg-gradient-to-br from-indigo-500 to-purple-500 text-white shadow-2xl shadow-indigo-500/40 border border-white/20 hover:brightness-110 transition active:scale-95">
-        <svg viewBox="0 0 24 24" fill="currentColor" class="h-6 w-6"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-        <span v-if="totalUnread > 0" class="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center border border-white/20">{{ totalUnread > 9 ? '9+' : totalUnread }}</span>
-      </button>
-    </div>
+    <!-- Mobile: el cluster flotante (desafíos + bug + amigos) se retiró con el
+         shell mobile → Amigos vive en /social, bug y desafíos en la hoja de ajustes. -->
 
     <!-- ───────── Panel de AMIGOS/CHAT ─────────
          Mobile: toma TODA la pantalla (inset-0, sin bordes redondeados ni card) —
          antes era una card chica flotante en la esquina, quedaba apretada para
          escribir o leer. Desktop (lg+): sigue siendo la card flotante de siempre. -->
     <Transition name="dock-pop">
-    <div v-if="mobileOpen" ref="dockPanel"
-      class="fd-dock-panel fixed z-40 inset-0 w-full h-full
-             lg:inset-auto lg:right-5 lg:w-[320px] lg:h-auto lg:max-h-none
-             flex flex-col overflow-hidden border-0 lg:rounded-2xl lg:border lg:border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 lg:backdrop-blur-xl shadow-2xl"
+    <div v-if="panelOpen" ref="dockPanel"
+      :class="embedded
+        ? 'fd-embedded relative w-full flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950'
+        : 'fd-dock-panel fixed z-[46] inset-0 w-full h-full lg:inset-auto lg:right-5 lg:w-[320px] lg:h-auto lg:max-h-none flex flex-col overflow-hidden border-0 lg:rounded-2xl lg:border lg:border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 lg:backdrop-blur-xl shadow-2xl'"
       :style="{ '--fd-top': sidebarTopPx, '--fd-bottom': sidebarBottomPx }">
 
       <!-- ===== Vista LISTA ===== -->
@@ -507,7 +593,7 @@ export default {
         <div class="flex items-center gap-2 px-3.5 py-2.5 border-b border-white/10 bg-white/[0.02]">
           <span class="font-display font-bold text-white leading-tight text-sm flex-1">Amigos</span>
           <span class="text-[11px] text-slate-400 mr-0.5"><span class="text-emerald-400 font-bold">{{ onlineCount }}</span> en línea</span>
-          <button @click="closeMobile" class="shrink-0 h-8 w-8 grid place-items-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition" title="Cerrar">
+          <button v-if="!embedded" @click="closeMobile" class="shrink-0 h-8 w-8 grid place-items-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition" title="Cerrar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5"><path d="M6 18 18 6M6 6l12 12"/></svg>
           </button>
         </div>
@@ -531,7 +617,7 @@ export default {
               <button @click="openChat(r.id)" class="flex items-center gap-3 flex-1 min-w-0 text-left">
                 <div class="relative shrink-0">
                   <UserAvatar :size="40" v-bind="avatarPropsFor(r)" />
-                  <span class="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
+                  <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="text-sm font-semibold text-white truncate">{{ r.name }}</div>
@@ -547,7 +633,7 @@ export default {
               <button @click="openChat(r.id)" class="flex items-center gap-3 flex-1 min-w-0 text-left">
                 <div class="relative shrink-0">
                   <UserAvatar :size="40" v-bind="avatarPropsFor(r)" />
-                  <span class="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-slate-900 bg-slate-500"></span>
+                  <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900 bg-slate-500"></span>
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="text-sm font-medium text-slate-300 truncate">{{ r.name }}</div>
@@ -570,12 +656,33 @@ export default {
           <!-- Sin activePeer.id todavía (justo al abrir, mientras carga el perfil)
                no debe ser navegable: evita un link roto a /u/null por un instante. -->
           <component :is="activePeer.id ? 'router-link' : 'div'" :to="activePeer.id ? `/u/${activePeer.id}` : undefined" @click="activePeer.id && closeMobile()" class="relative shrink-0">
-            <UserAvatar :size="46" :avatar-url="activePeer.avatar_url" :initial="initial({ name: activePeer.display_name || activePeer.email })" :frame-key="cos[activePeerId]?.frameKey || 'none'" :icon-glyph="cos[activePeerId]?.iconGlyph || ''" :icon-bg="cos[activePeerId]?.iconBg || 'emerald'" />
-            <span class="absolute -bottom-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="activePresence.dot"></span>
+            <UserAvatar :size="46" :avatar-url="activePeer.avatar_url" :initial="initial({ name: activePeer.display_name || activePeer.email })" :frame-key="cos[activePeerId]?.frameKey || 'none'" :icon-glyph="cos[activePeerId]?.iconGlyph || ''" :icon-bg="cos[activePeerId]?.iconBg || 'emerald'" :level="cos[activePeerId]?.frameLevel ?? null" :streak="cos[activePeerId]?.dailyStreak || 0" />
+            <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="activePresence.dot"></span>
           </component>
           <div class="min-w-0 flex-1">
             <div class="font-bold text-white truncate leading-tight text-base">{{ activePeer.display_name || activePeer.email || 'Usuario' }}</div>
             <div class="text-xs text-slate-400 truncate mt-0.5">{{ activePresence.label }}</div>
+          </div>
+          <div v-if="modAvailable" class="relative shrink-0">
+            <button type="button" @click="chatMenuOpen = !chatMenuOpen; retentionInfoOpen = false"
+              class="h-11 w-11 grid place-items-center rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition"
+              :class="chatMenuOpen ? 'bg-white/10' : ''" aria-label="Más opciones del chat" aria-haspopup="menu" :aria-expanded="chatMenuOpen">
+              <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+            </button>
+            <div v-if="chatMenuOpen" role="menu" aria-label="Opciones del chat" class="absolute right-0 top-12 z-30 w-56 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur-xl shadow-2xl p-1.5">
+              <button v-if="peerBlocked" type="button" role="menuitem" :disabled="blockBusy" @click="doUnblock"
+                class="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold text-slate-100 hover:bg-white/10 text-left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-[18px] w-[18px]" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg>Desbloquear
+              </button>
+              <button v-else type="button" role="menuitem" :disabled="blockBusy" @click="askBlock"
+                class="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold text-slate-100 hover:bg-white/10 text-left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="h-[18px] w-[18px]" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>Bloquear
+              </button>
+              <button type="button" role="menuitem" @click="openReport()"
+                class="w-full min-h-[44px] px-3 rounded-lg flex items-center gap-2.5 text-sm font-semibold text-rose-300 hover:bg-rose-500/10 text-left">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-[18px] w-[18px]" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar usuario
+              </button>
+            </div>
           </div>
           <div class="relative shrink-0">
             <button
@@ -605,7 +712,10 @@ export default {
                 <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400 bg-white/5 border border-white/10 rounded-full px-2.5 py-1">{{ g.label }}</span>
               </div>
               <ol class="flex flex-col gap-2 items-start">
-                <li v-for="m in g.items" :key="m.id" :class="['w-fit max-w-[85%] rounded-2xl px-3.5 py-2 text-slate-100 border', isOwn(m) ? 'ml-auto bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border-violet-400/40' : 'bg-violet-500/10 border-violet-400/25']">
+                <template v-for="m in g.items" :key="m.id">
+                <li :class="['w-fit max-w-[85%] rounded-2xl px-3.5 py-2 text-slate-100 border', isOwn(m) ? 'ml-auto bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border-violet-400/40' : 'bg-violet-500/10 border-violet-400/25', !isOwn(m) && modAvailable ? 'cursor-pointer' : '', selectedMsgId === m.id ? 'ring-1 ring-rose-400/60' : '']"
+                  :tabindex="!isOwn(m) && modAvailable ? 0 : undefined" :aria-expanded="!isOwn(m) && modAvailable ? selectedMsgId === m.id : undefined"
+                  @click="selectMsg(m)" @keydown.enter.prevent="selectMsg(m)">
                   <div class="whitespace-pre-line break-words text-sm">{{ m.content }}</div>
                   <div class="mt-0.5 text-[10px] text-slate-400 flex items-center gap-1" :class="isOwn(m) ? 'justify-end' : 'justify-start'">
                     <span>{{ formatTimeOnly(m.created_at) }}</span>
@@ -619,12 +729,35 @@ export default {
                     </span>
                   </div>
                 </li>
+                <li v-if="selectedMsgId === m.id" class="-mt-1">
+                  <button type="button" class="min-h-[44px] px-3 rounded-xl inline-flex items-center gap-1.5 bg-rose-500/10 border border-rose-400/40 text-rose-300 text-[13px] font-bold" @click="openReport(m)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="h-[15px] w-[15px]" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar mensaje
+                  </button>
+                </li>
+                </template>
               </ol>
             </div>
           </div>
         </div>
 
-        <form @submit.prevent="handleSubmit" class="p-2.5 border-t border-white/10 bg-slate-900/80">
+        <div v-if="peerBlocked" class="p-2.5 border-t border-white/10 bg-slate-900/80 flex items-center gap-2" role="status">
+          <span class="flex-1 text-[13px] text-slate-300 leading-snug">Bloqueaste a {{ peerFirstName() }}. No te puede escribir y no ves sus mensajes.</span>
+          <button type="button" class="shrink-0 min-h-[44px] px-3 rounded-xl border border-white/15 text-sm font-semibold text-slate-100" :disabled="blockBusy" @click="doUnblock">Desbloquear</button>
+        </div>
+        <div v-if="blockConfirmOpen" class="absolute inset-0 z-40 flex items-end bg-black/70 p-3" role="alertdialog" aria-modal="true" aria-labelledby="dock-blk-t">
+          <div class="w-full rounded-2xl border border-rose-400/40 bg-slate-900 p-4 flex flex-col gap-2.5">
+            <h3 id="dock-blk-t" class="font-display font-bold text-white text-lg">¿Bloquear a {{ peerFirstName() }}?</h3>
+            <p class="text-[13px] text-slate-300 leading-snug">No te va a poder mandar mensajes y no vas a ver los suyos. No le avisamos. Lo podés desbloquear desde Ajustes → Usuarios bloqueados.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" class="min-h-[48px] rounded-xl border border-white/15 text-slate-200 font-bold" :disabled="blockBusy" @click="blockConfirmOpen = false">Cancelar</button>
+              <button type="button" class="min-h-[48px] rounded-xl bg-red-600 text-white font-extrabold disabled:opacity-50" :disabled="blockBusy" @click="doBlock">{{ blockBusy ? 'Bloqueando…' : 'Bloquear' }}</button>
+            </div>
+          </div>
+        </div>
+        <ReportSheet :open="report.open" source="dm" :user-id="activePeerId" :user-name="peerFirstName()" :message-id="report.messageId" :message-preview="report.preview"
+          @close="report.open = false" @done="onReported" />
+
+        <form v-if="!peerBlocked" @submit.prevent="handleSubmit" class="p-2.5 border-t border-white/10 bg-slate-900/80">
           <div class="flex items-center gap-2 rounded-full border border-white/15 bg-black/30 pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-violet-400/30 focus-within:border-violet-400/30 transition">
             <input v-model="newMessage.content" type="text" placeholder="Escribí un mensaje…" class="flex-1 bg-transparent outline-none text-slate-100 placeholder-slate-500 text-sm" @keydown.enter.exact.prevent="handleSubmit" />
             <button type="submit" class="shrink-0 h-8 w-8 grid place-items-center rounded-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white hover:brightness-110 transition active:scale-95">
@@ -637,7 +770,7 @@ export default {
     </Transition>
 
     <!-- ───────── Modal: reportar bug ───────── -->
-    <Teleport to="body">
+    <Teleport v-if="!embedded" to="body">
       <div v-if="bugOpen" class="fixed inset-0 z-[70] grid place-items-center p-4" @click.self="bugOpen = false">
         <div class="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
         <div class="relative w-full max-w-md rounded-2xl border border-white/15 bg-gradient-to-br from-slate-900 to-slate-800 shadow-2xl p-5">
@@ -679,7 +812,7 @@ export default {
     </Teleport>
 
     <!-- ───────── Popup de Objetivos (desafíos) ───────── -->
-    <ChallengesModal :open="challengesOpen" @close="challengesOpen = false" />
+    <ChallengesModal v-if="!embedded" :open="challengesOpen" @close="challengesOpen = false" />
 
     <!-- ───────── Hover card estilo Steam sobre los avatares del rail ───────── -->
     <Teleport to="body">
@@ -705,6 +838,10 @@ export default {
 
 /* Solo en desktop el panel se centra entre el header y el borde de la pantalla
    (en mobile ocupa toda la pantalla, ver clases inset-0 de arriba). */
+/* Embebido en /social: alto fijo (pantalla menos top bar, tabs y tab bar) para
+   que la lista scrollee adentro y el compose del chat quede siempre a mano. */
+.fd-embedded { height: calc(100dvh - var(--shell-topbar-h, 56px) - var(--shell-tabbar-h, 64px) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 150px); min-height: 380px; }
+@media (min-width: 1024px) { .fd-embedded { height: 620px; } }
 @media (min-width: 1024px) {
   .fd-dock-panel { top: var(--fd-top, 90px); bottom: var(--fd-bottom, 80px); }
 }

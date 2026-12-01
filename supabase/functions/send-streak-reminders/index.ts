@@ -7,9 +7,13 @@
 //   STREAK_EMAIL_FROM    - ej: "Fulvo <hola@tudominio.com>" (debe matchear el dominio de Resend)
 //   FRONTEND_URL          - ej: https://fulvo.com.ar (para el botón "Jugar ahora")
 //   CRON_SECRET           - string cualquiera; el mismo valor va en el header del cron
+//   FCM_SERVICE_ACCOUNT   - (opcional) JSON de la cuenta de servicio de Firebase: además
+//                           del email, manda push "racha en peligro" a los que tienen la
+//                           app con avisos activados (SQL 2026-11-28-push-notificaciones.sql).
 // SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY ya vienen inyectados automáticamente.
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { sendStreakRiskPushes } from '../_shared/fcm.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -29,15 +33,18 @@ serve(async (req) => {
       })
     }
 
-    const resendKey = Deno.env.get('RESEND_API_KEY')
-    if (!resendKey) throw new Error('RESEND_API_KEY no configurado')
-    const from = Deno.env.get('STREAK_EMAIL_FROM') || 'Fulvo <onboarding@resend.dev>'
-    const frontendUrl = Deno.env.get('FRONTEND_URL') || 'https://fulvo.com.ar'
-
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL')!,
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     )
+
+    // Push primero (independiente del email; si falta FCM o el SQL, se saltea solo).
+    const push = await sendStreakRiskPushes(supabase)
+
+    const resendKey = Deno.env.get('RESEND_API_KEY')
+    if (!resendKey) throw new Error('RESEND_API_KEY no configurado')
+    const from = Deno.env.get('STREAK_EMAIL_FROM') || 'Fulvo <onboarding@resend.dev>'
+    const frontendUrl = Deno.env.get('FRONTEND_URL') || 'https://fulvo.com.ar'
 
     const { data: targets, error } = await supabase.rpc('get_streak_reminder_targets')
     if (error) throw error
@@ -56,7 +63,7 @@ serve(async (req) => {
       }
     }
 
-    return new Response(JSON.stringify({ ok: true, total: (targets || []).length, sent, failed }), {
+    return new Response(JSON.stringify({ ok: true, total: (targets || []).length, sent, failed, push }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   } catch (e) {

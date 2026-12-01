@@ -25,6 +25,15 @@
  * - Útil para mostrar rareza de logros (ej: "Solo el 3.5% lo tiene")
  */
 import { supabase } from './supabase'
+import { PRODE_ENABLED, isProdeAchievement } from './features'
+
+// Copy en rioplatense aunque la base todavía tenga el texto viejo ("cromos" es de España;
+// supabase/pendientes/2026-11-26-logros-copy.sql lo corrige en la tabla).
+export function fixAchievementCopy(a) {
+  if (!a || typeof a !== 'object') return a
+  const fix = (t) => typeof t === 'string' ? t.replace(/\bcromos\b/g, 'jugadores').replace(/\bCromos\b/g, 'Jugadores').replace(/\bcromo\b/g, 'jugador') : t
+  return { ...a, name: fix(a.name), description: fix(a.description) }
+}
 
 /**
  * Obtiene todos los logros desbloqueados de un usuario
@@ -37,7 +46,7 @@ export async function getUserAchievements(userId) {
     .select('earned_at, metadata, achievements:achievement_id (id, code, name, description, icon_url, points)')
     .eq('user_id', userId)
     .order('earned_at', { ascending: false })
-  return { data, error }
+  return { data: Array.isArray(data) ? data.map(r => (r?.achievements ? { ...r, achievements: fixAchievementCopy(r.achievements) } : r)) : data, error }
 }
 
 // Cache for achievements catalog from DB
@@ -70,7 +79,9 @@ export async function getAchievementsCatalog(force = false) {
   const catalog = {}
   for (const ach of data || []) {
     if (ach?.code) {
-      catalog[ach.code] = ach
+      // Prode apagado (VITE_PRODE_ENABLED): sus logros no se listan como pendientes
+      if (!PRODE_ENABLED && isProdeAchievement(ach.code)) continue
+      catalog[ach.code] = fixAchievementCopy(ach)
     }
   }
 
@@ -85,6 +96,20 @@ export async function getAchievementsCatalog(force = false) {
 export async function getAchievementByCode(code) {
   const catalog = await getAchievementsCatalog()
   return catalog[code] || null
+}
+
+// ── Caché SINCRÓNICA del catálogo ──
+// Para textos que se arman en un v-for del template (hover de cosméticos bloqueados
+// en el vestuario) no se puede esperar una promesa ahí adentro. `preloadAchievementsSync()`
+// llena esta copia en memoria (comparte el caché de 5 min de arriba) y `achievementSync()`
+// la lee al toque; si todavía no cargó, devuelve null y el que llama cae a un texto genérico.
+let _syncCatalog = {}
+export async function preloadAchievementsSync(force = false) {
+  _syncCatalog = await getAchievementsCatalog(force)
+  return _syncCatalog
+}
+export function achievementSync(code) {
+  return (code && _syncCatalog[code]) || null
 }
 
 /**

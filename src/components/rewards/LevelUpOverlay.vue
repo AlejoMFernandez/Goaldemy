@@ -2,30 +2,37 @@
 /**
  * SUBIR DE NIVEL / SUBIR DE RANGO (Moodboard 03 + cartas del 08)
  *
- * Acto RANGO (solo si cambió el rango): ¡GOL! que abre la ceremonia → el escudo
- * viejo tiembla y estalla → se forja el nuevo → "Al llegar ganás" (cartas del
- * rango, boca abajo, se dan vuelta de a una) → próximo rango a la vista.
+ * Acto RANGO (solo si cambió el rango): ¡GOL! que abre la ceremonia → la FORJA
+ * (services/rank-forge.js, moodboard ascenso-forja: se calienta, se desarma, cae el
+ * filo, cae el emblema, caen las estrellas, ¡PUM! con el nombre) → "Al llegar ganás"
+ * (cartas del rango, boca abajo, se dan vuelta de a una) → próximo rango a la vista.
+ * Tocar adelanta la forja. Con reduced-motion el escudo aparece entero.
  *
- * Acto NIVEL: la barra se llena y desborda una vez por cada nivel (con
- * contador ×2, ×3 si subiste varios), cada desborde es un ¡PUM! (corto en los
- * intermedios, grande en el último) con la etiqueta "1 → 3".
- * Después "Desbloqueaste": las recompensas REALES en cartas y, aparte, el XP
- * y las ayudas como fichas simples (no son cartas, para no confundir).
- * "Lo que viene" quedó oculto (pedido de Alejo: escena centrada en el nivel).
+ * Acto NIVEL (diseño V4 aprobado: V4SubidaNivel): el escudo hexagonal con el
+ * número (un ¡PUM! por nivel, ×2, ×3 si subiste varios), el escudo del rango
+ * abajo, tu rango y el próximo, la barra completa y "Desbloqueaste": la
+ * recompensa más rara como carta grande con su ícono REAL (level-rewards →
+ * prize-card), dos cartas al costado y el XP y las ayudas como fichas chicas.
+ * COBRAR cierra la escena (las recompensas de nivel ya quedaron en tu cuenta).
  *
  * Cola: resumen → logros → ESTO → cosméticos exclusivos (CosmeticUnlockOverlay
  * espera a que esta escena termine). Tocar el fondo adelanta la animación.
  */
 import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
 import { notificationsState, shiftLevelUpQueue, setLevelUpActive } from '@/stores/notifications'
-import { getTierForLevel, getNextTier } from '@/services/tiers'
-import { prizesForLevelRange, upcomingPrizes, tierPrizes } from '@/services/prize-card'
+import { TIERS, TIER_UNLOCKS, getTierForLevel, getNextTier } from '@/services/tiers'
+import { prizesForLevelRange, tierPrizes, prizeFromCosmetic, PRIZE_TYPE_LABEL, RARITY_ORDER } from '@/services/prize-card'
+import { getCosmetics, isLevelCosmetic } from '@/services/cosmetics'
 import { revealPrizes } from '@/services/prize-reveal'
 import { soundManager } from '@/services/sounds'
 import { sparks, center, fxOnTop, reducedMotion } from '@/services/game-fx'
 import PrizeCard from './PrizeCard.vue'
 import PowerupIcon from './PowerupIcon.vue'
-import RarityReveal from './RarityReveal.vue'
+import CosmeticIcon from './CosmeticIcon.vue'
+import { success as hapticSuccess, tap as hapticTap } from '@/services/haptics'
+import { createForge, FORGE_SOUNDS } from '@/services/rank-forge'
+import { RARITY } from '@/services/rarity'
 
 const current = ref(null)
 const stage = ref('level')      // 'rank' | 'level'
@@ -36,19 +43,19 @@ const pumKey = ref(0)           // re-dispara la animación del número
 const bigPum = ref(false)
 const flashKey = ref(0)
 const rankFaceDown = ref([])    // por carta del rango
-const unlockIndex = ref(0)      // qué carta de "Desbloqueaste" se está mostrando (una por vez)
-const canAdvance = ref(false)   // la carta actual ya se sostuvo lo mínimo → dejar pasar a la próxima
-const unlocksDone = ref(false)  // ya se vieron todas las cartas de "Desbloqueaste"
 const rankCardEls = []
 const numEl = ref(null)
-const badgeEl = ref(null)
+const forgeRoot = ref(null)
+const forgeCanvas = ref(null)
 const stageEl = ref(null)
 let timers = []
 let cancelReveal = null
+let forge = null
 
 function T(fn, ms) { timers.push(setTimeout(fn, reducedMotion ? Math.min(ms, 60) : ms)) }
 function clearTimers() { timers.forEach(clearTimeout); timers = []; cancelReveal?.(); cancelReveal = null }
-onBeforeUnmount(clearTimers)
+function destroyForge() { const f = forge; forge = null; f?.destroy() }
+onBeforeUnmount(() => { clearTimers(); destroyForge() })
 
 const oldTier = computed(() => current.value ? getTierForLevel(current.value.oldLevel) : null)
 const newTier = computed(() => current.value ? getTierForLevel(current.value.newLevel) : null)
@@ -56,12 +63,29 @@ const tierChanged = computed(() => !!(oldTier.value && newTier.value && oldTier.
 const nextTier = computed(() => current.value ? getNextTier(current.value.newLevel) : null)
 const levelsUp = computed(() => current.value ? Math.max(1, current.value.newLevel - current.value.oldLevel) : 1)
 
+// Catálogo REAL de cosméticos (tabla cosmetics, unlock_level): lo que el servidor de verdad
+// otorgó entre el nivel anterior y el nuevo. El mapa de level-rewards.js es viejo (le faltaban
+// Tiza, Pibe de potrero, Bufanda…) y queda solo de respaldo si el catálogo no cargó.
+const dbCosmetics = ref(null)
+async function loadDbCosmetics() {
+  try { const list = await getCosmetics(); dbCosmetics.value = Array.isArray(list) && list.length ? list : null } catch { dbCosmetics.value = null }
+}
+const KIT_KEYS = new Set(Object.values(TIER_UNLOCKS).flatMap(t => [t.banner, t.frame, t.icon]))
+const COSMETIC_KINDS = new Set(['icon', 'frame', 'banner', 'title'])
 // Cartas ganadas en el acto nivel (sin las del rango si ya se mostraron en su acto)
 const prizes = computed(() => {
   if (!current.value) return []
-  const all = prizesForLevelRange(current.value.oldLevel, current.value.newLevel)
+  const { oldLevel, newLevel } = current.value
+  let all = prizesForLevelRange(oldLevel, newLevel)
+  if (dbCosmetics.value) {
+    const real = dbCosmetics.value
+      .filter(c => isLevelCosmetic(c) && c.unlock_level > oldLevel && c.unlock_level <= newLevel && !KIT_KEYS.has(c.style_key))
+      .map(c => ({ ...prizeFromCosmetic(c), level: Number(c.unlock_level) }))
+    all = [...all.filter(p => !COSMETIC_KINDS.has(p.kind) || p.fromTier), ...real]
+  }
   return tierChanged.value ? all.filter(p => p.kind !== 'tier' && !p.fromTier) : all
 })
+// Kit del rango con el copy acordado ("Ícono de rango Ícono"), desde prize-card.
 const rankCards = computed(() => tierChanged.value ? tierPrizes(newTier.value) : [])
 // Cartas = solo recompensas reales (cosméticos, rango, juegos). XP y ayudas van como fichas.
 const cardPrizes = computed(() => prizes.value.filter(p => p.kind !== 'xp' && p.kind !== 'powerup'))
@@ -69,38 +93,77 @@ const xpTotal = computed(() => prizes.value.filter(p => p.kind === 'xp').reduce(
 const helpPrizes = computed(() => prizes.value.filter(p => p.kind === 'powerup'))
 const hasUnlocks = computed(() => cardPrizes.value.length > 0 || xpTotal.value > 0 || helpPrizes.value.length > 0)
 const xpShown = ref(0)
+
+// ── V4: carta grande (la más rara), dos al costado y el resto en fichas ──
+const RARITY_LABEL = Object.fromEntries(Object.entries(RARITY).map(([k, r]) => [k, r.label]))
+// Colores de la carta por rareza: todos salen de services/rarity.js (fuente única)
+const RARITY_THEME = Object.fromEntries(Object.entries(RARITY).map(([k, r]) => [k, {
+  c: r.c, soft: `rgb(${r.rgb} / .28)`, ring: `rgb(${r.rgb} / .65)`, dark: r.dark,
+  spin: `conic-gradient(from 0deg,${r.c},${r.light},${r.dark},${r.c})`,
+  bg: `linear-gradient(180deg, color-mix(in srgb, ${r.dark} 70%, #0b1220), #0b1220 70%, #060a14)`,
+}]))
+const theme = (p) => RARITY_THEME[p?.rarity] || RARITY_THEME.common
+// Más rara primero; a igual rareza, el ícono manda (es la carta que mejor luce en grande)
+const KIND_ORDER = { icon: 0, frame: 1, banner: 2, game: 3, tier: 4, title: 5 }
+const sortedCards = computed(() => [...cardPrizes.value].sort((a, b) => (RARITY_ORDER[b.rarity] || 0) - (RARITY_ORDER[a.rarity] || 0) || (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9)))
+const heroPrize = computed(() => sortedCards.value[0] || null)
+const sidePrizes = computed(() => sortedCards.value.slice(1, 3))
+const morePrizes = computed(() => sortedCards.value.slice(3))
+const typeLabel = (p) => (PRIZE_TYPE_LABEL[p?.kind] || 'Premio').toUpperCase()
+const tierIndex = computed(() => newTier.value ? TIERS.findIndex(t => t.key === newTier.value.key) + 1 : 0)
+const tierLine = computed(() => {
+  if (!newTier.value) return ''
+  const parts = [newTier.value.label, `${tierIndex.value} de ${TIERS.length}`]
+  if (nextTier.value) parts.push(`${nextTier.value.label} en el Nv ${nextTier.value.minLevel}`)
+  return parts.join(' · ')
+})
+function collect() { hapticTap(); dismiss() }
 const combo = ref(0)
 
 const vw = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
-function onResize() { vw.value = window.innerWidth }
-const cardSize = computed(() => vw.value < 420 ? 104 : vw.value < 640 ? 120 : 140)
+// Pantallas bajas (iPhone con la barra de Safari ≈ 660 px): todo más compacto para que entre sin scroll
+const vh = ref(typeof window !== 'undefined' ? window.innerHeight : 900)
+function onResize() { vw.value = window.innerWidth; vh.value = window.innerHeight }
+const cardSize = computed(() => vh.value < 760 ? 96 : vw.value < 420 ? 104 : vw.value < 640 ? 120 : 140)
 const upSize = computed(() => vw.value < 420 ? 84 : 96)
+const sideArt = computed(() => sidePrizes.value.length > 1 ? (vh.value < 760 ? 40 : 46) : (vh.value < 760 ? 60 : 72))
 
 function flash() { flashKey.value++ }
 
 // ─── Acto RANGO ─────────────────────────────────────────────
 function runRank() {
   stage.value = 'rank'; rp.value = 0
+  destroyForge()
   rankFaceDown.value = rankCards.value.map(() => true)
+  soundManager.preload(FORGE_SOUNDS)
   nextTick(() => {
     T(() => { rp.value = 1; flash(); soundManager.playBig('goal') }, 150)        // ¡GOL!
-    T(() => { rp.value = 2 }, 1300)                                              // escudo viejo
-    T(() => { rp.value = 3 }, 1750)                                              // tiembla
-    T(() => {                                                                    // estalla y se forja
-      rp.value = 4; flash(); soundManager.playBig('forge')
-      const el = badgeEl.value
-      if (el) { const c = center(el); sparks(c.x, c.y, 40, ['#fcd34d', '#fff', '#f59e0b'], 140) }
-    }, 2400)
-    T(() => { rp.value = 5 }, 2900)                                              // nombre del rango
-    T(() => {                                                                    // "Al llegar ganás"
-      rp.value = 6
-      nextTick(() => {
-        cancelReveal = revealPrizes(rankCards.value, i => { rankFaceDown.value[i] = false }, i => rankCardEls[i], {
-          startDelay: 400,
-          onDone: () => { rp.value = 7 },
-        })
-      })
-    }, 3300)
+    T(startForge, 1300)                                                          // la forja
+  })
+}
+
+function startForge() {
+  rp.value = 2
+  nextTick(() => {
+    destroyForge()
+    if (!forgeRoot.value || !forgeCanvas.value) { rp.value = 5; T(showRankCards, 300); return }
+    const f = createForge({ root: forgeRoot.value, canvas: forgeCanvas.value, reduced: reducedMotion })
+    forge = f
+    f.play(oldTier.value.key, newTier.value.key).then(() => {
+      if (forge !== f) return
+      rp.value = 5                                                               // nombre estampado
+      T(showRankCards, 500)
+    })
+  })
+}
+
+function showRankCards() {                                                       // "Al llegar ganás"
+  rp.value = 6
+  nextTick(() => {
+    cancelReveal = revealPrizes(rankCards.value, i => { rankFaceDown.value[i] = false; hapticTap() }, i => rankCardEls[i], {
+      startDelay: 400,
+      onDone: () => { rp.value = 7 },
+    })
   })
 }
 
@@ -136,7 +199,6 @@ function runLevel() {
   const to = current.value.newLevel
   shownLevel.value = from
   combo.value = 0; xpShown.value = 0
-  unlockIndex.value = 0; canAdvance.value = false; unlocksDone.value = false
   nextTick(() => {
     T(() => { lp.value = 1 }, 80)
     // Un ¡PUM! por nivel, cada uno más rápido (sin barra: solo cambia el número)
@@ -160,25 +222,24 @@ function runLevel() {
     }
     T(() => {
       lp.value = 3
+      hapticSuccess()
       if (xpTotal.value) countXp(xpTotal.value)
-      if (!cardPrizes.value.length) { unlocksDone.value = true; T(() => { lp.value = 4 }, 500) }
-    }, t + 800)
+      T(() => { lp.value = 4 }, cardPrizes.value.length ? 1500 : 700)
+    }, t + 500)
   })
-}
-
-// Una carta de "Desbloqueaste" ya se sostuvo lo mínimo (RarityReveal
-// @ready-to-advance) → un toque sobre ella pasa a la siguiente.
-function advanceUnlock() {
-  if (!canAdvance.value) return
-  canAdvance.value = false
-  unlockIndex.value++
-  if (unlockIndex.value >= cardPrizes.value.length) { unlocksDone.value = true; T(() => { lp.value = 4 }, 500) }
 }
 
 // Tocar el fondo (o "Ver todo"): adelanta todo (sin saltearse lo que se gana)
 function skip() {
   if (stage.value === 'rank') {
     if (rp.value >= 7) return goToLevel()
+    // Durante la forja, tocar la adelanta (deja el escudo ya forjado) y sigue el flujo normal.
+    if (rp.value >= 2 && rp.value < 5 && forge?.skip()) return
+    if (rp.value < 2) {                                                          // ¡GOL!: saltar directo a la forja ya hecha
+      clearTimers(); startForge()
+      nextTick(() => nextTick(() => forge?.skip()))
+      return
+    }
     clearTimers()
     rp.value = 7
     rankFaceDown.value = rankCards.value.map(() => false)
@@ -189,12 +250,10 @@ function skip() {
   shownLevel.value = current.value.newLevel
   xpShown.value = xpTotal.value
   if (current.value.newLevel - current.value.oldLevel > 1) combo.value = current.value.newLevel - current.value.oldLevel
-  unlockIndex.value = cardPrizes.value.length
-  unlocksDone.value = true
   lp.value = 4
 }
 
-function goToLevel() { clearTimers(); runLevel() }
+function goToLevel() { clearTimers(); destroyForge(); runLevel() }
 
 function showNext() {
   clearTimers()
@@ -206,6 +265,9 @@ function showNext() {
     if (!current.value) setLevelUpActive(false)
     return
   }
+  // Una carta de desbloqueo ya en pantalla (ej. detectada al abrir la app) no se pisa:
+  // la subida espera a que la cierres.
+  if (!current.value && notificationsState.cosmeticActive) return
   const item = shiftLevelUpQueue()
   if (!item) { current.value = null; setLevelUpActive(false); fxOnTop(false); return }
   // Varias subidas encoladas seguidas → una sola escena de oldLevel al máximo
@@ -215,6 +277,8 @@ function showNext() {
     merged = { ...merged, newLevel: Math.max(merged.newLevel, n.newLevel), xpBonus: (merged.xpBonus || 0) + (n.xpBonus || 0) }
   }
   if (!current.value) fxOnTop(true)
+  dbCosmetics.value = null
+  loadDbCosmetics()
   current.value = merged
   setLevelUpActive(true)
   window.addEventListener('resize', onResize)
@@ -222,8 +286,15 @@ function showNext() {
   else runLevel()
 }
 
+const router = useRouter()
+function goCamino() {
+  collect()
+  router.push('/camino')
+}
+
 function dismiss() {
   clearTimers()
+  destroyForge()
   current.value = null
   rp.value = 0; lp.value = 0
   window.removeEventListener('resize', onResize)
@@ -240,6 +311,9 @@ watch(() => notificationsState.suppressOverlays, (suppressed) => {
 })
 watch(() => notificationsState.proWelcome, (pw) => {
   if (!pw && notificationsState.levelUpQueue.length > 0 && !current.value) setTimeout(showNext, 400)
+})
+watch(() => notificationsState.cosmeticActive, (active) => {
+  if (!active && notificationsState.levelUpQueue.length > 0 && !current.value) setTimeout(showNext, 400)
 })
 // Cuando termina la escena del logro (o se vacía la cola), sigue el nivel
 watch(() => notificationsState.achievementActive, (active) => {
@@ -264,15 +338,19 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
           </div>
 
           <template v-if="rp >= 2">
-            <p class="lvo-kick" :class="{ in: rp >= 5 }">¡Ascendiste de rango!</p>
-            <div ref="badgeEl" class="lvo-badge">
-              <img v-if="rp < 4 && oldTier?.image" :src="oldTier.image" class="old" :class="{ shake: rp === 3 }" :alt="oldTier.label" />
-              <template v-else-if="rp >= 4">
-                <span class="ring" aria-hidden="true"></span>
-                <img v-if="newTier?.image" :src="newTier.image" class="new" :alt="newTier.label" />
-              </template>
+            <p class="lvo-kick" :class="{ in: rp >= 2 }">¡Ascendiste de rango!</p>
+            <div ref="forgeRoot" class="lvo-forge">
+              <div class="forge">
+                <div id="rays" class="rays" aria-hidden="true"></div>
+                <div id="wrap" class="wrap"><svg id="sv" viewBox="0 0 120 140" role="img" :aria-label="'Escudo ' + newTier?.label"></svg></div>
+                <div class="name" aria-live="polite">
+                  <div id="nk" class="k">Nuevo rango</div>
+                  <div id="nn" class="n"></div>
+                  <div id="nl" class="l"></div>
+                </div>
+              </div>
+              <div class="fx" aria-hidden="true"><div id="flash" class="flash"></div><canvas ref="forgeCanvas"></canvas></div>
             </div>
-            <h2 class="lvo-tier" :class="{ in: rp >= 5 }">{{ newTier?.label }}</h2>
 
             <div v-if="rp >= 6" class="lvo-block">
               <p class="lvo-h">Al llegar ganás</p>
@@ -291,52 +369,106 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
                 <img :src="nextTier.image" alt="" />
                 <span>Próximo rango: <b>{{ nextTier.label }}</b> en el nivel {{ nextTier.minLevel }}</span>
               </template>
-              <span v-else>Llegaste al rango máximo. ¡Leyenda!</span>
+              <span v-else>Llegaste al rango máximo. ¡Sos el GOAT!</span>
             </div>
             <button v-if="rp >= 7" type="button" class="lvo-btn" @click="goToLevel">Seguir</button>
           </template>
         </div>
 
-        <!-- ═══════════ ACTO 2 · ¡PUM! DE NIVEL ═══════════ -->
-        <div v-else ref="stageEl" class="lvo-stage" @click.self="skip">
-          <p class="lvo-kick" :class="{ in: lp >= 1 }">{{ levelsUp > 1 ? `¡Subiste ${levelsUp} niveles!` : '¡Subiste de nivel!' }}</p>
-          <div ref="numEl" class="lvo-num" :class="{ big: bigPum }">
-            <span class="nv">Nivel</span>
-            <span :key="pumKey" class="n" :class="bigPum ? 'pum' : 'pum-s'">{{ shownLevel }}</span>
-            <span v-if="bigPum" class="shock" aria-hidden="true"></span>
-            <span v-if="combo > 1 && lp < 3" :key="'c' + combo" class="lvo-combo">×{{ combo }}</span>
-          </div>
-          <span v-if="levelsUp > 1 && lp >= 2" class="lvo-range">{{ current.oldLevel }} → {{ current.newLevel }}</span>
+        <!-- ═══════════ ACTO 2 · SUBIDA DE NIVEL (V4) ═══════════ -->
+        <div v-else ref="stageEl" class="lv4" role="dialog" aria-modal="true" :aria-label="`Subiste al nivel ${current.newLevel}`" @click.self="skip">
+          <div class="lv4-rays" aria-hidden="true"><div></div></div>
 
-          <div v-if="lp >= 3 && cardPrizes.length && !unlocksDone" class="lvo-block">
-            <p class="lvo-h">Desbloqueaste</p>
-            <div class="lvo-unlock-one" :class="{ can: canAdvance }" @click="advanceUnlock">
-              <RarityReveal
-                :key="'unlock' + unlockIndex"
-                :prize="cardPrizes[unlockIndex]"
-                @ready-to-advance="canAdvance = true"
-              />
-            </div>
-            <div v-if="cardPrizes.length > 1" class="lvo-dots">
-              <i v-for="(p, i) in cardPrizes" :key="'d' + i" :class="{ on: i <= unlockIndex }"></i>
-            </div>
-            <p class="lvo-skip-hint">{{ canAdvance ? 'Tocá la carta para seguir' : '' }}</p>
-            <button type="button" class="lvo-all" @click="skip">Ver todo</button>
-          </div>
-
-          <div v-if="lp >= 3 && (unlocksDone || !cardPrizes.length) && hasUnlocks" class="lvo-block">
-            <p v-if="cardPrizes.length" class="lvo-h">Desbloqueaste</p>
-            <!-- XP y ayudas: fichas simples, no cartas -->
-            <div v-if="xpTotal || helpPrizes.length" class="lvo-chips">
-              <span v-if="xpTotal" class="lvo-chip xp"><b>+{{ xpShown }}</b> XP</span>
-              <span v-for="(h, i) in helpPrizes" :key="'h' + i" class="lvo-chip help" :style="{ animationDelay: (0.15 + i * 0.1) + 's' }">
-                <PowerupIcon :type="h.powerup" :size="20" />{{ h.name }}
+          <!-- Cuerpo con scroll propio: el botón de abajo queda en su franja y nunca tapa nada -->
+          <div class="lv4-body" @click.self="skip">
+          <div class="lv4-head" @click="skip">
+            <p class="lv4-kick" :class="{ in: lp >= 1 }">{{ levelsUp > 1 ? `¡SUBISTE ${levelsUp} NIVELES!` : '¡SUBISTE DE NIVEL!' }}</p>
+            <div ref="numEl" class="lv4-badge" :class="{ big: bigPum }">
+              <span class="glow" aria-hidden="true"></span>
+              <span class="rim" aria-hidden="true"></span>
+              <span class="face">
+                <span class="hl" aria-hidden="true"></span>
+                <span class="shine" aria-hidden="true"></span>
+                <span class="nv">NIVEL</span>
+                <span :key="pumKey" class="n" :class="bigPum ? 'pum' : 'pum-s'">{{ shownLevel }}</span>
               </span>
+              <img v-if="newTier?.image" :src="newTier.image" :alt="`Rango ${newTier.label}`" class="crest" />
+              <span v-if="combo > 1 && lp < 3" :key="'c' + combo" class="lvo-combo">×{{ combo }}</span>
+            </div>
+            <span class="lv4-tier" :class="{ in: lp >= 2 }">{{ tierLine }}</span>
+            <div class="lv4-bar" :class="{ in: lp >= 2 }">
+              <span class="a">{{ current.oldLevel }}</span>
+              <span class="track"><i></i><b>{{ levelsUp > 1 ? `${current.oldLevel} → ${current.newLevel}` : `Nivel ${current.oldLevel} completo` }}</b></span>
+              <span class="ok" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
             </div>
           </div>
 
-          <button v-if="lp >= 4" type="button" class="lvo-btn" @click="dismiss">Continuar</button>
-          <p v-if="lp < 4" class="lvo-skip">Tocá para adelantar</p>
+          <section v-if="lp >= 3 && hasUnlocks" class="lv4-un" aria-label="Recompensas desbloqueadas">
+            <div class="lv4-h"><span></span><b>DESBLOQUEASTE</b><span></span></div>
+
+            <div v-if="heroPrize" class="lv4-cards" :class="{ solo: !sidePrizes.length }">
+              <!-- Carta grande: la recompensa más rara, con su ícono real -->
+              <div class="hero" :style="{ boxShadow: `0 0 28px ${theme(heroPrize).ring}, 0 12px 28px rgba(0,0,0,.5)` }">
+                <span class="spin" :style="{ background: theme(heroPrize).spin }" aria-hidden="true"></span>
+                <div class="in" :style="{ background: `radial-gradient(80% 55% at 50% 38%, ${theme(heroPrize).soft}, transparent 70%), ${theme(heroPrize).bg}` }">
+                  <span class="shine" aria-hidden="true"></span>
+                  <span class="new">NUEVO</span>
+                  <span class="art" :class="{ bare: heroPrize.kind !== 'icon' && heroPrize.kind !== 'title' }" :style="{ borderColor: theme(heroPrize).c, boxShadow: `0 0 22px ${theme(heroPrize).ring}, 0 8px 16px rgba(0,0,0,.5)` }">
+                    <CosmeticIcon v-if="heroPrize.kind === 'icon'" :icon-key="heroPrize.styleKey || heroPrize.iconKey || ''" :rarity="heroPrize.rarity" :size="vh < 760 ? 80 : 112" />
+                    <span v-else-if="heroPrize.kind === 'title'" class="ttl">{{ heroPrize.name }}</span>
+                    <PrizeCard v-else :prize="heroPrize" :size="vh < 760 ? 78 : 94" />
+                  </span>
+                  <span class="k">{{ typeLabel(heroPrize) }}</span>
+                  <span class="nm">{{ heroPrize.name }}</span>
+                  <span class="rr" :style="{ background: theme(heroPrize).c }">{{ (RARITY_LABEL[heroPrize.rarity] || 'Común').toUpperCase() }}</span>
+                </div>
+              </div>
+              <div v-if="sidePrizes.length" class="side" :class="{ two: sidePrizes.length > 1 }">
+                <!-- Mismo formato que la carta grande, en chico: arte con borde de rareza, tipo, nombre y rareza -->
+                <div v-for="(p, i) in sidePrizes" :key="'s' + i" class="sc" :style="{ animationDelay: (0.3 + i * 0.15) + 's', boxShadow: `0 0 16px ${theme(p).ring}, 0 8px 18px rgba(0,0,0,.45)` }">
+                  <span class="spin" :style="{ background: theme(p).spin }" aria-hidden="true"></span>
+                  <div class="in" :style="{ background: `radial-gradient(80% 55% at 50% 38%, ${theme(p).soft}, transparent 70%), ${theme(p).bg}` }">
+                    <span class="new">NUEVO</span>
+                    <span class="art" :class="{ bare: p.kind !== 'icon' && p.kind !== 'title' }" :style="{ borderColor: theme(p).c, boxShadow: `0 0 14px ${theme(p).ring}` }">
+                      <CosmeticIcon v-if="p.kind === 'icon'" :icon-key="p.styleKey || p.iconKey || ''" :rarity="p.rarity" :size="sideArt" />
+                      <span v-else-if="p.kind === 'title'" class="ttl">{{ p.name }}</span>
+                      <PrizeCard v-else :prize="p" :size="sideArt" />
+                    </span>
+                    <span class="txt">
+                      <span class="k">{{ typeLabel(p) }}</span>
+                      <span class="nm">{{ p.name }}</span>
+                      <span class="rr" :style="{ background: theme(p).c }">{{ (RARITY_LABEL[p.rarity] || 'Común').toUpperCase() }}</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="xpTotal || helpPrizes.length || morePrizes.length" class="lv4-chips" :style="{ '--n': (xpTotal ? 1 : 0) + helpPrizes.length + morePrizes.length }">
+              <!-- Del 4º premio en adelante: ficha chica con su carta, nombre y tipo (entra todo sin scroll) -->
+              <div v-for="(p, i) in morePrizes" :key="'m' + i" class="chip more" :style="{ borderColor: theme(p).ring, animationDelay: (0.1 + i * 0.08) + 's' }">
+                <span class="ci pc"><PrizeCard :prize="p" :size="32" /></span>
+                <span class="cv"><b>{{ p.name }}</b><small>{{ PRIZE_TYPE_LABEL[p.kind] || 'Premio' }}</small></span>
+              </div>
+              <div v-if="xpTotal" class="chip" style="border-color: rgba(34,211,238,0.35)">
+                <span class="ci" style="background: linear-gradient(135deg,#34d399,#22d3ee,#818cf8)"><b>XP</b></span>
+                <span class="cv"><b style="color:#a5f3fc">+{{ xpShown.toLocaleString('es-AR') }}</b><small>XP</small></span>
+              </div>
+              <div v-for="(h, i) in helpPrizes" :key="'h' + i" class="chip" style="border-color: rgba(167,139,250,0.35)" :style="{ animationDelay: (0.2 + i * 0.1) + 's' }">
+                <span class="ci" style="background: linear-gradient(160deg,#a78bfa,#6d28d9); color:#fff"><PowerupIcon :type="h.powerup" :size="20" /></span>
+                <span class="cv"><b style="color:#ddd6fe">{{ h.name.replace(/ ×\d+$/, '') }}</b><small>ayuda ×{{ h.count || 1 }}</small></span>
+              </div>
+            </div>
+          </section>
+          </div>
+
+          <div class="lv4-go">
+            <button v-if="lp >= 4" type="button" class="go" @click="collect">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1c1206" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="13" rx="2" /><path d="M3 12h18M12 8v13M12 8c-2-4-6-4-6-1.5S9 8 12 8zM12 8c2-4 6-4 6-1.5S15 8 12 8z" /></svg>{{ hasUnlocks ? 'COBRAR' : 'SEGUIR' }}
+            </button>
+            <button v-else type="button" class="skip" @click="skip">Tocá para adelantar</button>
+            <button v-if="lp >= 4" type="button" class="camino" @click="goCamino">Ver el camino de niveles</button>
+          </div>
         </div>
       </div>
     </Transition>
@@ -410,26 +542,157 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 @keyframes lvo-gol { 0% { transform: scale(2.6) rotate(-4deg); opacity: 0; filter: blur(10px); } 30% { transform: scale(1) rotate(-4deg); opacity: 1; filter: none; } 80% { transform: scale(1.05) rotate(-4deg); opacity: 1; } 100% { transform: scale(1.6) rotate(-4deg); opacity: 0; } }
 @keyframes lvo-stretch { 0% { letter-spacing: -.08em; } 60% { letter-spacing: .06em; } 100% { letter-spacing: .03em; } }
 
-/* escudo */
-.lvo-badge { position: relative; width: clamp(130px, 32vw, 180px); aspect-ratio: 1; display: grid; place-items: center; }
-.lvo-badge img { width: 100%; height: 100%; object-fit: contain; }
-.lvo-badge .old { filter: grayscale(.5) brightness(.8); animation: lvo-in .4s ease both; }
-.lvo-badge .old.shake { animation: lvo-shake .6s ease-in-out infinite; filter: brightness(1.4) saturate(1.3); }
-@keyframes lvo-shake { 10%, 90% { transform: translate(-1px, 1px); } 20%, 80% { transform: translate(3px, -2px) rotate(2deg); } 30%, 50%, 70% { transform: translate(-5px, 3px) rotate(-3deg); } 40%, 60% { transform: translate(5px, -3px) rotate(3deg); } }
-.lvo-badge .new { animation: lvo-forge .9s cubic-bezier(.34, 1.56, .64, 1) both; filter: drop-shadow(0 0 26px rgba(252, 211, 77, .55)); }
-@keyframes lvo-forge { 0% { transform: scale(.1) rotate(-30deg); opacity: 0; filter: brightness(3) drop-shadow(0 0 40px #fff); } 60% { transform: scale(1.12) rotate(4deg); opacity: 1; } 100% { transform: none; filter: drop-shadow(0 0 26px rgba(252, 211, 77, .55)); } }
-.lvo-badge .ring { position: absolute; inset: 10%; border-radius: 50%; border: 4px solid #fcd34d; animation: lvo-shock .8s ease-out both; }
-.lvo-tier { margin: 0; font-family: var(--font-shout); font-weight: 800; font-style: italic; text-transform: uppercase; font-size: clamp(40px, 9vw, 64px); line-height: .95; color: #fff; opacity: 0; transform: scale(.8); transition: opacity .4s, transform .5s cubic-bezier(.34, 1.56, .64, 1); }
-.lvo-tier.in { opacity: 1; transform: none; }
+/* FORJA (moodboard ascenso-forja). El SVG se arma por partes en rank-forge.js */
+.lvo-forge { position: relative; width: min(100%, 360px); }
+.forge { position: relative; height: clamp(330px, 48vh, 390px); }
+.forge .rays { position: absolute; left: 50%; top: 38%; width: 170%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: repeating-conic-gradient(from 0deg, var(--glow, #fcd34d) 0 7deg, transparent 7deg 20deg); -webkit-mask: radial-gradient(closest-side, #000 15%, transparent 72%); mask: radial-gradient(closest-side, #000 15%, transparent 72%); opacity: 0; pointer-events: none; animation: lvo-spin 18s linear infinite; }
+.forge .rays.holo { background: repeating-conic-gradient(from 0deg, #f0abfc 0 6deg, transparent 6deg 12deg, #a5f3fc 12deg 18deg, transparent 18deg 24deg, #fde68a 24deg 30deg, transparent 30deg 36deg); }
+@keyframes lvo-spin { to { rotate: 360deg; } }
+.forge .wrap { position: absolute; left: 50%; top: 38%; width: min(52%, 180px); translate: -50% -50%; }
+.forge #sv { width: 100%; overflow: visible; display: block; filter: drop-shadow(0 14px 26px rgba(0, 0, 0, .55)); }
+.forge .name { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; pointer-events: none; }
+.forge .name .k { font: 600 13px var(--font-sans); color: #93a0bf; opacity: 0; }
+.forge .name .n { font: 800 clamp(44px, 12vw, 64px)/.95 var(--font-shout); letter-spacing: .02em; color: #fff; opacity: 0; text-shadow: 0 0 30px var(--glow, #fcd34d), 0 4px 0 rgba(0, 0, 0, .35); }
+.forge .name .l { font: 600 17px var(--font-shout); color: var(--glow, #fcd34d); opacity: 0; letter-spacing: .04em; }
+.lvo-forge .fx { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+.lvo-forge .fx canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lvo-forge .flash { position: absolute; inset: 0; background: #fff; opacity: 0; mix-blend-mode: screen; }
 .lvo-next { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #cbd5e1; animation: lvo-in .4s ease both; }
-.lvo-next img { width: 40px; height: 40px; object-fit: contain; filter: grayscale(.4) brightness(.8); }
+.lvo-next img { width: 40px; height: 40px; flex: none; object-fit: contain; filter: grayscale(.4) brightness(.8); }
 .lvo-next b { color: #fcd34d; }
 
 .lvo-fade-enter-active { transition: opacity .3s ease; }
 .lvo-fade-leave-active { transition: opacity .25s ease; }
 .lvo-fade-enter-from, .lvo-fade-leave-to { opacity: 0; }
 
+
+/* ═══ Acto nivel V4 ═══ */
+.lv4 { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; overflow: hidden; color: #f1f5f9;
+  background: radial-gradient(80% 42% at 50% 24%, rgba(99, 102, 241, .45), transparent 72%), #0b1220; padding: env(safe-area-inset-top, 0px) 0 0; }
+.lv4-rays { position: absolute; left: 50%; top: 210px; width: 760px; height: 760px; margin: -380px 0 0 -380px; pointer-events: none; }
+.lv4-rays div { width: 100%; height: 100%; border-radius: 50%; background: repeating-conic-gradient(from 0deg, rgba(199, 210, 254, .10) 0deg 7deg, transparent 7deg 20deg); -webkit-mask-image: radial-gradient(circle, #000 18%, transparent 62%); mask-image: radial-gradient(circle, #000 18%, transparent 62%); animation: lv4-rays 28s linear infinite; }
+@keyframes lv4-rays { to { transform: rotate(360deg); } }
+.lv4-body { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; align-items: center; padding-bottom: 8px; }
+.lv4-head { position: relative; flex: none; width: 100%; max-width: 430px; display: flex; flex-direction: column; align-items: center; padding-top: 34px; }
+.lv4-kick { margin: 0; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 26px; letter-spacing: 1.5px; color: #fde68a; text-shadow: 0 2px 0 rgba(120, 53, 15, .8); opacity: 0; transform: translateY(6px); transition: opacity .4s, transform .4s; }
+.lv4-kick.in { opacity: 1; transform: none; }
+.lv4-badge { position: relative; margin-top: 14px; width: 176px; height: 196px; animation: lv4-pop .6s cubic-bezier(.2, .9, .3, 1.2) .1s both; }
+@keyframes lv4-pop { 0% { transform: scale(.4); opacity: 0; } 65% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
+.lv4-badge .glow { position: absolute; inset: -26px; border-radius: 50%; background: radial-gradient(circle, rgba(165, 180, 252, .65), transparent 65%); animation: lv4-glow 2.4s ease-in-out infinite; }
+@keyframes lv4-glow { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.lv4-badge .rim, .lv4-badge .face { position: absolute; clip-path: polygon(50% 0, 100% 22%, 100% 74%, 50% 100%, 0 74%, 0 22%); }
+.lv4-badge .rim { inset: 0; background: linear-gradient(180deg, #eef2ff, #c7d2fe 40%, #818cf8); }
+.lv4-badge .face { inset: 7px; background: radial-gradient(90% 70% at 50% 25%, #a5b4fc 0%, #818cf8 30%, #4f46e5 70%, #312e81 100%); overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.lv4-badge .hl { position: absolute; left: 0; right: 0; top: 0; height: 46%; background: linear-gradient(180deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0)); }
+.lv4-badge .shine, .lv4-cards .shine { position: absolute; top: -10%; bottom: -10%; left: 0; width: 38%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: lv4-shine 3.4s ease-in-out 1s infinite; transform: translateX(-140%) skewX(-18deg); z-index: 2; }
+@keyframes lv4-shine { 0%, 35% { transform: translateX(-140%) skewX(-18deg); } 75%, 100% { transform: translateX(260%) skewX(-18deg); } }
+.lv4-badge .nv { position: relative; font-family: var(--font-bug); font-weight: 800; font-size: 22px; letter-spacing: 4px; color: #e0e7ff; margin-top: 6px; }
+.lv4-badge .n { position: relative; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 104px; line-height: .82; color: #fff; text-shadow: 0 4px 0 #312e81, 0 0 24px rgba(199, 210, 254, .6); font-variant-numeric: tabular-nums; }
+.lv4-badge .crest { position: absolute; left: 50%; bottom: -16px; margin-left: -19px; width: 38px; height: 44px; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, .5)); }
+.lv4-badge .lvo-combo { right: -18px; top: 18px; }
+.lv4-tier { margin-top: 24px; padding: 0 16px; text-align: center; font-size: 13px; font-weight: 600; color: #a5b4fc; opacity: 0; transition: opacity .4s; }
+.lv4-tier.in, .lv4-bar.in { opacity: 1; }
+.lv4-bar { margin-top: 12px; width: 300px; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 8px; opacity: 0; transition: opacity .4s .1s; }
+.lv4-bar .a { font-family: var(--font-bug); font-weight: 800; font-size: 15px; color: #94a3b8; }
+.lv4-bar .track { position: relative; flex: 1; height: 16px; border-radius: 999px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(199, 210, 254, .4); overflow: hidden; display: block; }
+.lv4-bar .track i { display: block; width: 100%; height: 100%; background: linear-gradient(90deg, #34d399, #22d3ee, #818cf8); transform-origin: left; animation: lv4-fill .9s cubic-bezier(.3, .7, .2, 1) both; }
+@keyframes lv4-fill { from { transform: scaleX(0); } }
+.lv4-bar .track b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-bug); font-weight: 800; font-size: 12px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
+.lv4-bar .ok { width: 22px; height: 22px; border-radius: 50%; background: #22c55e; display: grid; place-items: center; flex: none; }
+
+.lv4-un { position: relative; flex: none; width: calc(100% - 32px); max-width: 398px; margin-top: 20px; display: flex; flex-direction: column; gap: 10px; animation: lv4-in .4s ease both; }
+@keyframes lv4-in { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
+.lv4-h { display: flex; align-items: center; gap: 10px; }
+.lv4-h span { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(199, 210, 254, .4)); }
+.lv4-h span:last-child { background: linear-gradient(90deg, rgba(199, 210, 254, .4), transparent); }
+.lv4-h b { font-family: var(--font-bug); font-weight: 800; font-size: 15px; letter-spacing: 2px; color: #c7d2fe; }
+.lv4-cards { display: grid; grid-template-columns: 186px minmax(0, 1fr); gap: 10px; }
+.lv4-cards.solo { grid-template-columns: 200px; justify-content: center; }
+.hero { position: relative; height: 226px; border-radius: 20px; padding: 2px; overflow: hidden; animation: lv4-hero .7s cubic-bezier(.2, .9, .3, 1.2) .15s both; }
+@keyframes lv4-hero { 0% { opacity: 0; transform: translateY(22px) scale(.8) rotate(-4deg); } 70% { opacity: 1; transform: translateY(-3px) scale(1.04) rotate(1deg); } 100% { opacity: 1; transform: none; } }
+.hero .spin { position: absolute; left: 50%; top: 50%; width: 340px; height: 340px; margin: -170px 0 0 -170px; display: block; animation: lv4-rays 6s linear infinite; }
+.hero .in { position: relative; height: 100%; box-sizing: border-box; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; align-items: center; padding-top: 10px; }
+.hero .new { position: absolute; left: 10px; top: 10px; z-index: 3; padding: 2px 7px; border-radius: 6px; background: #fbbf24; color: #1c1206; font-family: var(--font-bug); font-weight: 800; font-size: 12px; letter-spacing: 1px; }
+.hero .art { position: relative; margin-top: 14px; width: 120px; height: 120px; box-sizing: border-box; border-radius: 22px; border: 3px solid; overflow: hidden; display: grid; place-items: center; background: rgba(0, 0, 0, .25); animation: lv4-float 3s ease-in-out 1.3s infinite; }
+@keyframes lv4-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+.hero .art > :not(.ttl) { max-width: 100%; max-height: 100%; }
+.hero .art.bare { border: 0; background: none; box-shadow: none !important; overflow: visible; }
+.hero .art .ttl { padding: 8px; text-align: center; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 22px; line-height: 1; text-transform: uppercase; }
+.hero .k { position: relative; margin-top: 10px; font-size: 10px; font-weight: 800; letter-spacing: 1.6px; color: #e9d5ff; }
+.hero .nm { position: relative; max-width: 92%; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 26px; line-height: .95; text-transform: uppercase; color: #fff; text-shadow: 0 2px 0 rgba(0, 0, 0, .4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero .rr { position: relative; margin-top: 4px; padding: 1px 9px; border-radius: 6px; font-family: var(--font-bug); font-weight: 800; font-size: 13px; letter-spacing: 1.2px; color: #fff; }
+.side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* Cartas al costado: mismo formato que la grande (marco que gira, NUEVO, arte con borde, tipo, nombre, rareza) */
+.sc { position: relative; flex: 1; min-height: 0; border-radius: 16px; padding: 2px; overflow: hidden; animation: lv4-in .4s cubic-bezier(.2, .9, .3, 1.15) both; min-width: 0; }
+.sc .spin { position: absolute; left: 50%; top: 50%; width: 300px; height: 300px; margin: -150px 0 0 -150px; display: block; animation: lv4-rays 6s linear infinite; }
+.sc .in { position: relative; height: 100%; box-sizing: border-box; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 22px 8px 10px; }
+.sc .new { position: absolute; left: 8px; top: 8px; z-index: 3; padding: 1px 6px; border-radius: 5px; background: #fbbf24; color: #1c1206; font-family: var(--font-bug); font-weight: 800; font-size: 10px; letter-spacing: .8px; }
+.sc .art { position: relative; flex: none; box-sizing: border-box; border-radius: 14px; border: 2px solid; overflow: hidden; display: grid; place-items: center; background: rgba(0, 0, 0, .25); }
+.sc .art.bare { border: 0; background: none; box-shadow: none !important; overflow: visible; }
+.sc .art .ttl { padding: 6px 8px; max-width: 130px; text-align: center; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 16px; line-height: 1; text-transform: uppercase; color: #fff; }
+.sc .txt { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.sc .k { font-size: 9px; font-weight: 800; letter-spacing: 1.4px; color: #e9d5ff; }
+.sc .nm { max-width: 100%; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 19px; line-height: .95; text-transform: uppercase; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc .rr { margin-top: 2px; padding: 0 7px; border-radius: 5px; font-family: var(--font-bug); font-weight: 800; font-size: 10px; letter-spacing: 1px; color: #fff; }
+/* Dos cartas al costado: arte a la izquierda y texto a la derecha (entran las dos en el alto de la grande) */
+.side.two .sc .in { flex-direction: row; justify-content: flex-start; gap: 8px; padding: 8px 8px 8px 10px; }
+.side.two .sc .new { left: auto; right: 6px; top: 6px; font-size: 9px; padding: 0 5px; }
+.side.two .sc .txt { align-items: flex-start; }
+.side.two .sc .nm { font-size: 16px; }
+.side.two .sc .art .ttl { font-size: 11px; max-width: 64px; padding: 4px; }
+.lv4-more { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.lv4-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.chip { height: 50px; box-sizing: border-box; border-radius: 14px; padding: 0 8px; background: rgba(255, 255, 255, .05); border: 1px solid; display: flex; align-items: center; gap: 8px; min-width: 0; animation: lv4-in .4s cubic-bezier(.2, .9, .3, 1.15) .5s both; }
+.chip .ci.pc { background: none !important; box-shadow: none; overflow: visible; }
+.chip.more .cv b { font-size: 15px; color: #fff; }
+.chip .ci { width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4); display: grid; place-items: center; }
+.chip .ci b { font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 15px; line-height: 1; color: #0b1220; }
+.chip .cv { display: flex; flex-direction: column; min-width: 0; }
+.chip .cv b { font-family: var(--font-bug); font-weight: 800; font-size: 19px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip .cv small { font-size: 10px; font-weight: 700; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lv4-go { position: relative; flex: none; width: calc(100% - 32px); max-width: 398px; padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; align-items: center; }
+.lv4-go .go { width: 100%; min-height: 62px; border: 0; border-radius: 16px; background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 100%); border-bottom: 4px solid #b45309; color: #1c1206; display: flex; align-items: center; justify-content: center; gap: 10px; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 30px; letter-spacing: 1.5px; cursor: pointer; animation: lv4-in .35s ease both, lv4-pulse 2s ease-in-out 1s infinite; }
+.lv4-go .go:active { transform: translateY(2px); border-bottom-width: 2px; }
+@keyframes lv4-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(251, 191, 36, .5); } 50% { box-shadow: 0 0 0 10px rgba(251, 191, 36, 0); } }
+.lv4-go .camino { min-height: 44px; padding: 0 16px; border: 0; background: none; color: #a5b4fc; font-size: 13px; font-weight: 700; cursor: pointer; }
+.lv4-go .skip { min-height: 44px; padding: 0 16px; border: 0; background: none; color: #64748b; font-size: 13px; cursor: pointer; }
+/* Pantallas bajas (iPhone con la barra de Safari ≈ 660 px útiles): escudo, cartas y botón más chicos */
+@media (max-height: 760px) {
+  .lvo { padding: 12px 16px; }
+  .lvo-stage { gap: 8px; padding-top: 4px; min-height: 0; }
+  .forge { height: 268px; }
+  .forge .wrap { width: min(44%, 150px); }
+  .forge .name .n { font-size: 44px; }
+  .lvo-block { gap: 8px; }
+  .lvo-cards { gap: 10px; padding-bottom: 4px; }
+  .lvo-next { font-size: 13px; }
+  .lvo-btn { margin-top: 2px; padding: 10px 34px; }
+  .lv4-head { padding-top: 14px; }
+  .lv4-kick { font-size: 22px; }
+  .lv4-badge { margin-top: 8px; width: 122px; height: 136px; }
+  .lv4-badge .glow { inset: -18px; }
+  .lv4-badge .face { inset: 5px; }
+  .lv4-badge .nv { font-size: 15px; letter-spacing: 3px; margin-top: 4px; }
+  .lv4-badge .n { font-size: 70px; }
+  .lv4-badge .crest { width: 30px; height: 35px; margin-left: -15px; bottom: -13px; }
+  .lv4-tier { margin-top: 18px; font-size: 12px; }
+  .lv4-bar { margin-top: 8px; }
+  .lv4-un { margin-top: 12px; gap: 8px; }
+  .lv4-h b { font-size: 13px; }
+  .lv4-cards { grid-template-columns: 158px minmax(0, 1fr); gap: 8px; }
+  .lv4-cards.solo { grid-template-columns: 172px; }
+  .hero { height: 176px; }
+  .hero .in { padding-top: 6px; }
+  .hero .art { margin-top: 18px; width: 84px; height: 84px; border-radius: 18px; }
+  .hero .nm { font-size: 21px; }
+  .hero .k { margin-top: 6px; }
+  .side, .lv4-chips { gap: 8px; }
+  .chip { height: 44px; }
+  .lv4-go .go { min-height: 52px; font-size: 26px; }
+  .lv4-go .camino { min-height: 44px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .lvo *, .lvo-flash.on { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  .lv4-rays div, .hero .spin, .sc .spin, .lv4-badge .shine, .lv4-cards .shine { display: none; }
 }
 </style>

@@ -16,6 +16,7 @@ import UserAvatar from './common/UserAvatar.vue';
 import GlobalSearchResults from './GlobalSearchResults.vue';
 import { getUnclaimedCount } from '../stores/notifications';
 import { playNotifySound } from '../services/sounds';
+import { shellState } from './shell/shell-state';
 
 export default {
   name: 'AppNavBar',
@@ -123,6 +124,8 @@ export default {
                 frameKey: c.frameKey || 'none',
                 iconGlyph: c.iconGlyph || '',
                 iconBg: c.iconBg || 'emerald',
+                streak: c.dailyStreak || 0,
+                level: c.frameLevel ?? null,
             }
         },
         userLabel(u) { return u?.display_name || u?.username || u?.email || 'Usuario' },
@@ -146,7 +149,7 @@ export default {
             try {
                 const { getEquippedCosmetics } = await import('../services/cosmetics')
                 const e = await getEquippedCosmetics(id)
-                if (e) this.equipped = { frameKey: e.frameKey || 'none', iconGlyph: e.iconGlyph || '', iconBg: e.iconBg || 'emerald', framePremium: !!e.framePremium }
+                if (e) this.equipped = { frameKey: e.frameKey || 'none', iconGlyph: e.iconGlyph || '', iconBg: e.iconBg || 'emerald', framePremium: !!e.framePremium, dailyStreak: e.dailyStreak || 0 }
             } catch { /* sin cosméticos: queda el default */ }
         },
         // Dropdown controls (less sensitive hover)
@@ -361,6 +364,13 @@ export default {
     },
     mounted() {
                     subscribeToAuthStateChanges(userState => { this.user = userState; this.loadEquipped(); });
+                    // Shell mobile (TopBar/SettingsSheet): espejo de lo que la navbar ya
+                    // mantiene (usuario, cosméticos, contador de notificaciones con
+                    // realtime, admin) → una sola fuente, sin canales duplicados.
+                    this.$watch(() => this.user, (u) => { shellState.user = u ? { ...u } : { id: null } }, { immediate: true, deep: true })
+                    this.$watch(() => this.equipped, (e) => { shellState.equipped = { ...e } }, { immediate: true, deep: true })
+                    this.$watch(() => this.notifCount, (n) => { shellState.notifCount = n || 0 }, { immediate: true })
+                    this.$watch(() => this.isAdminUser, (v) => { shellState.isAdmin = !!v }, { immediate: true })
                     // Close menus on outside click
                     this._onDocClick = (e) => {
                         // Puede haber dos disparadores (avatar desktop + mobile): cerrar
@@ -452,7 +462,13 @@ export default {
 </script>
 
 <template>
-    <header class="sticky top-0 z-40">
+    <header class="hidden" aria-hidden="true">
+        <!-- Ya no se muestra: en mobile la reemplazan shell/TopBar + shell/TabBar y en
+             escritorio shell/DesktopSidebar. El componente sigue montado por su lógica
+             (usuario, cosméticos, notificaciones realtime → shellState).
+             Este <nav> oculto (alto 0) es el primero del documento: GameShell lo mide.
+             El comentario va adentro del header: afuera convierte el componente en fragmento
+             y this.$el deja de ser un elemento (rompía _onDocClick con cada toque). -->
         <div class="border-b border-white/10 bg-slate-900/92">
             <nav class="container mx-auto flex items-center justify-between px-4 py-4 gap-3">
                 <RouterLink to="/" class="flex-none">
@@ -658,14 +674,14 @@ export default {
                         <!-- User avatar dropdown (desktop) -->
                         <li class="relative">
                             <button data-user-button data-avatar-anchor aria-label="Menú de usuario" @click.stop="menuOpen = !menuOpen" class="inline-flex items-center rounded-full hover:opacity-90 hover:scale-105 transition active:scale-95">
-                                <UserAvatar :size="38" :avatar-url="user.avatar_url" :initial="avatarInitial()" :frame-key="equipped.frameKey" :icon-glyph="equipped.iconGlyph" :icon-bg="equipped.iconBg" :frame-premium="equipped.framePremium" />
+                                <UserAvatar :size="38" :avatar-url="user.avatar_url" :initial="avatarInitial()" :frame-key="equipped.frameKey" :icon-glyph="equipped.iconGlyph" :icon-bg="equipped.iconBg" :frame-premium="equipped.framePremium" :level="levelInfo?.level ?? null" :streak="equipped.dailyStreak || 0" />
                             </button>
                             <transition name="fade-slide">
                             <div v-if="menuOpen" data-user-menu class="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur shadow-2xl overflow-hidden z-50">
                                 <!-- Cabecera: avatar + nivel/XP -->
                                 <div class="px-3 py-3 border-b border-white/10">
                                     <div class="flex items-center gap-2.5">
-                                        <UserAvatar :size="40" :avatar-url="user.avatar_url" :initial="avatarInitial()" :frame-key="equipped.frameKey" :icon-glyph="equipped.iconGlyph" :icon-bg="equipped.iconBg" :frame-premium="equipped.framePremium" />
+                                        <UserAvatar :size="40" :avatar-url="user.avatar_url" :initial="avatarInitial()" :frame-key="equipped.frameKey" :icon-glyph="equipped.iconGlyph" :icon-bg="equipped.iconBg" :frame-premium="equipped.framePremium" :level="levelInfo?.level ?? null" :streak="equipped.dailyStreak || 0" />
                                         <div class="min-w-0">
                                             <div class="font-display font-bold text-white truncate leading-tight">{{ user.display_name || user.email || 'Mi cuenta' }}</div>
                                             <div class="text-[11px] text-slate-400">Nivel {{ levelInfo?.level ?? 1 }} · {{ xpNow }} XP</div>
@@ -719,7 +735,7 @@ export default {
                                     </template>
                                     <template v-else>
                                         <button data-user-button data-avatar-anchor aria-label="Menú de usuario" @click.stop="menuOpen = !menuOpen" class="inline-flex items-center gap-2 rounded-full border border-white/10 px-2 py-1.5 text-sm text-slate-200 hover:border-white/20">
-                                            <UserAvatar :size="28" :avatar-url="user.avatar_url" :initial="avatarInitial()" :frame-key="equipped.frameKey" :icon-glyph="equipped.iconGlyph" :icon-bg="equipped.iconBg" :frame-premium="equipped.framePremium" />
+                                            <UserAvatar :size="28" :avatar-url="user.avatar_url" :initial="avatarInitial()" :frame-key="equipped.frameKey" :icon-glyph="equipped.iconGlyph" :icon-bg="equipped.iconBg" :frame-premium="equipped.framePremium" :level="levelInfo?.level ?? null" :streak="equipped.dailyStreak || 0" />
                                             <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" class="text-slate-400"><path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.24 4.5a.75.75 0 01-1.08 0l-4.24-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"/></svg>
                                         </button>
                                         <div v-if="menuOpen" data-user-menu class="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur shadow-xl overflow-hidden z-50">

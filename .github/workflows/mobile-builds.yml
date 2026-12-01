@@ -1,0 +1,311 @@
+name: Builds mobile (tiendas)
+
+# Manual: GitHub → Actions → "Builds mobile (tiendas)" → Run workflow.
+# Arma el AAB de Android (Google Play) y/o el IPA de iOS (App Store) sin
+# necesitar Android Studio ni una Mac. Guía completa: docs/relanzamiento/TIENDAS.md
+#
+# ── Variables (Settings → Secrets and variables → Actions → pestaña "Variables") ──
+#   VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY            (públicas)
+#   VITE_GOOGLE_WEB_CLIENT_ID, VITE_GOOGLE_IOS_CLIENT_ID (públicas, login Google)
+#   VITE_APPLE_CLIENT_ID                                 (pública, Services ID de Apple)
+#   VITE_PUSH_ENABLED                                    ("1" cuando Firebase esté listo)
+#   VITE_SERVER_ECONOMY, VITE_ACCOUNT_DELETION           (flags, igual que en Vercel)
+#   GOOGLE_IOS_REVERSED_CLIENT_ID                        (com.googleusercontent.apps.XXXX)
+#
+# ── Secrets (pestaña "Secrets") ──
+#   Android:
+#     ANDROID_KEYSTORE_BASE64      keystore de subida (.jks) en base64
+#     ANDROID_KEYSTORE_PASSWORD    contraseña del keystore
+#     ANDROID_KEY_ALIAS            alias de la clave (ej. fulvo)
+#     ANDROID_KEY_PASSWORD         contraseña de la clave
+#     ANDROID_GOOGLE_SERVICES_JSON (opcional) google-services.json de Firebase, en base64
+#     PLAY_SERVICE_ACCOUNT_JSON    (opcional) para subir solo a la pista "internal" de Play
+#   iOS:
+#     IOS_TEAM_ID                  Team ID de Apple Developer (10 caracteres)
+#     IOS_DIST_CERT_P12_BASE64     certificado "Apple Distribution" (.p12) en base64
+#     IOS_DIST_CERT_PASSWORD       contraseña del .p12
+#     IOS_PROVISIONING_PROFILE_BASE64  perfil "App Store" de ar.com.fulvo.app (.mobileprovision) en base64
+#     IOS_GOOGLE_SERVICE_INFO_PLIST    (opcional) GoogleService-Info.plist de Firebase, en base64
+#     ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64  (opcional) API key de App Store Connect → TestFlight
+#
+# Sin los secrets de firma el job igual compila y avisa (Android: AAB sin firmar;
+# iOS: build de simulador para verificar que el proyecto compila).
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Qué compilar'
+        type: choice
+        options: [ambas, android, ios]
+        default: ambas
+      version_name:
+        description: 'Versión visible (ej. 1.0.0)'
+        type: string
+        default: '1.0.0'
+      play_track:
+        description: 'Subir el AAB a Google Play (pista)'
+        type: choice
+        options: [ninguna, internal]
+        default: ninguna
+      testflight:
+        description: 'Subir el IPA a TestFlight'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-builds-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+  VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+  VITE_GOOGLE_WEB_CLIENT_ID: ${{ vars.VITE_GOOGLE_WEB_CLIENT_ID }}
+  VITE_GOOGLE_IOS_CLIENT_ID: ${{ vars.VITE_GOOGLE_IOS_CLIENT_ID }}
+  VITE_APPLE_CLIENT_ID: ${{ vars.VITE_APPLE_CLIENT_ID }}
+  VITE_PUSH_ENABLED: ${{ vars.VITE_PUSH_ENABLED }}
+  VITE_SERVER_ECONOMY: ${{ vars.VITE_SERVER_ECONOMY }}
+  VITE_ACCOUNT_DELETION: ${{ vars.VITE_ACCOUNT_DELETION }}
+  VITE_APP_VERSION: ${{ inputs.version_name }}
+  # versionCode / build number: siempre sube (las tiendas lo exigen).
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  android:
+    if: inputs.platform != 'ios'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Build web + copiar a Android
+        run: npm run build && npx cap sync android
+
+      - name: Firebase (google-services.json)
+        env:
+          GSJ: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GSJ" ]; then
+            echo "$GSJ" | base64 --decode > android/app/google-services.json
+            echo "google-services.json listo (push activo)"
+          else
+            echo "::notice::Sin ANDROID_GOOGLE_SERVICES_JSON: build sin push"
+          fi
+
+      - name: Keystore de firma
+        id: ks
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 --decode > "$RUNNER_TEMP/fulvo-upload.jks"
+            echo "path=$RUNNER_TEMP/fulvo-upload.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Sin ANDROID_KEYSTORE_BASE64: el AAB sale SIN FIRMAR (Play no lo acepta)"
+          fi
+
+      - name: Compilar AAB y APK de release
+        working-directory: android
+        env:
+          FULVO_KEYSTORE_PATH: ${{ steps.ks.outputs.path }}
+          FULVO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FULVO_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FULVO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          FULVO_VERSION_CODE: ${{ github.run_number }}
+          FULVO_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon bundleRelease assembleRelease
+
+      - name: Subir artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: fulvo-android-${{ inputs.version_name }}-${{ github.run_number }}
+          path: |
+            android/app/build/outputs/bundle/release/*.aab
+            android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Subir a Google Play (pista interna)
+        if: inputs.play_track == 'internal' && steps.ks.outputs.path != ''
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ar.com.fulvo.app
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: internal
+          status: draft
+
+  ios:
+    if: inputs.platform != 'android'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Capacitor 8 + App Store piden el SDK de iOS 26 (Xcode 26).
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Build web + copiar a iOS
+        run: npm run build && npx cap sync ios
+
+      - name: ¿Hay firma?
+        id: sig
+        env:
+          CERT: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          PROF: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+          TEAM: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          if [ -n "$CERT" ] && [ -n "$PROF" ] && [ -n "$TEAM" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Faltan secrets de firma de iOS: sólo se verifica que compile (simulador, sin IPA)"
+          fi
+
+      - name: Firebase (GoogleService-Info.plist)
+        env:
+          GSI: ${{ secrets.IOS_GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          if [ -n "$GSI" ]; then
+            echo "$GSI" | base64 --decode > ios/App/App/GoogleService-Info.plist
+            echo "GoogleService-Info.plist listo (push activo)"
+          else
+            echo "::notice::Sin IOS_GOOGLE_SERVICE_INFO_PLIST: build sin push"
+          fi
+
+      - name: Compilar para simulador (sin firma)
+        if: steps.sig.outputs.signed != 'true'
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            GOOGLE_REVERSED_CLIENT_ID="${{ vars.GOOGLE_IOS_REVERSED_CLIENT_ID || 'com.googleusercontent.apps.REEMPLAZAR' }}" \
+            build | tail -n 40
+
+      - name: Certificado y perfil
+        if: steps.sig.outputs.signed == 'true'
+        id: prof
+        env:
+          CERT: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          CERT_PASS: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          PROF: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          KC="$RUNNER_TEMP/fulvo.keychain-db"; KC_PASS="$(uuidgen)"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/dist.p12" -P "$CERT_PASS" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+
+          echo "$PROF" | base64 --decode > "$RUNNER_TEMP/fulvo.mobileprovision"
+          security cms -D -i "$RUNNER_TEMP/fulvo.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$RUNNER_TEMP/profile.plist")
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/fulvo.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Firma manual sólo en el target App
+        if: steps.sig.outputs.signed == 'true'
+        env:
+          TEAM: ${{ secrets.IOS_TEAM_ID }}
+          PROFILE_NAME: ${{ steps.prof.outputs.name }}
+        run: |
+          # Se edita el proyecto en el runner (no se commitea). Pasarlo por línea de
+          # comandos rompería los paquetes de Swift (no aceptan perfiles).
+          sed -i '' "s/CODE_SIGN_STYLE = Automatic;/CODE_SIGN_STYLE = Manual; DEVELOPMENT_TEAM = $TEAM; CODE_SIGN_IDENTITY = \"Apple Distribution\"; PROVISIONING_PROFILE_SPECIFIER = \"$PROFILE_NAME\";/" ios/App/App.xcodeproj/project.pbxproj
+          grep -c "PROVISIONING_PROFILE_SPECIFIER" ios/App/App.xcodeproj/project.pbxproj
+
+      - name: Archive
+        if: steps.sig.outputs.signed == 'true'
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/FULVO.xcarchive" \
+            MARKETING_VERSION="${{ inputs.version_name }}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            GOOGLE_REVERSED_CLIENT_ID="${{ vars.GOOGLE_IOS_REVERSED_CLIENT_ID || 'com.googleusercontent.apps.REEMPLAZAR' }}" \
+            archive | tail -n 60
+
+      - name: Exportar IPA
+        if: steps.sig.outputs.signed == 'true'
+        env:
+          TEAM: ${{ secrets.IOS_TEAM_ID }}
+          PROFILE_NAME: ${{ steps.prof.outputs.name }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict><key>ar.com.fulvo.app</key><string>$PROFILE_NAME</string></dict>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/FULVO.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/ipa"
+          ls -la "$RUNNER_TEMP/ipa"
+
+      - name: Subir artefacto IPA
+        if: steps.sig.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fulvo-ios-${{ inputs.version_name }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/ipa/*.ipa
+          if-no-files-found: error
+
+      - name: Subir a TestFlight
+        if: steps.sig.outputs.signed == 'true' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          if [ -z "$ASC_KEY_ID" ] || [ -z "$ASC_ISSUER_ID" ] || [ -z "$ASC_KEY_P8" ]; then
+            echo "::error::Faltan ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8_BASE64 para subir a TestFlight"; exit 1
+          fi
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          echo "$ASC_KEY_P8" | base64 --decode > "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
+          xcrun altool --upload-app -t ios -f "$(ls "$RUNNER_TEMP"/ipa/*.ipa | head -1)" \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Limpiar keychain
+        if: always() && steps.sig.outputs.signed == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/fulvo.keychain-db" || true

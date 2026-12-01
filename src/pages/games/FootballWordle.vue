@@ -30,10 +30,13 @@ function getContinent(countryName) {
   return 'other'
 }
 
-const POS_LABELS = { 0: 'POR', 1: 'DEF', 2: 'MED', 3: 'DEL' }
+const POS_LABELS = { 0: 'ARQ', 1: 'DEF', 2: 'MED', 3: 'DEL' } // ARQ como en el resto de la app
 
 const LEAGUE_LOGOS = { 47: 'https://images.fotmob.com/image_resources/logo/leaguelogo/47.png', 87: 'https://images.fotmob.com/image_resources/logo/leaguelogo/87.png', 55: 'https://images.fotmob.com/image_resources/logo/leaguelogo/55.png', 54: 'https://images.fotmob.com/image_resources/logo/leaguelogo/54.png', 53: 'https://images.fotmob.com/image_resources/logo/leaguelogo/53.png' }
 function leagueLogoForId(id) { return LEAGUE_LOGOS[id] || null }
+// Respaldo si el logo no carga (o la liga no tiene logo): la sigla, así la columna nunca queda vacía
+const LEAGUE_SHORT = { 47: 'ING', 87: 'ESP', 55: 'ITA', 54: 'ALE', 53: 'FRA' }
+function leagueShortForId(id) { return LEAGUE_SHORT[id] || 'OTRA' }
 
 function evaluateGuess(g, t) {
   return {
@@ -42,6 +45,7 @@ function evaluateGuess(g, t) {
     teamLogo: g.teamLogo,
     leagueResult: g.leagueId === t.leagueId ? 'green' : 'gray',
     leagueLogo: leagueLogoForId(g.leagueId),
+    leagueShort: leagueShortForId(g.leagueId),
     countryResult: g.cname === t.cname ? 'green' : getContinent(g.cname) === getContinent(t.cname) ? 'yellow' : 'gray',
     posResult: g.positionId === t.positionId ? 'green' : 'gray',
     posLabel: POS_LABELS[g.positionId] || 'MED',
@@ -151,7 +155,8 @@ export default {
             this.xpToNextAfter = v.xpToNextAfter ?? null
             this.progressShown = this.afterPercent
           }
-          this.xpEarned = Number(m.xpEarned || 0)
+          // El XP vive en la foto xpView (antes leía m.xpEarned, que no existe → 0)
+          this.xpEarned = Number(v.xpEarned ?? m.xpEarned ?? last.xp_earned ?? 0)
           this.won = !!m.won
           this.score = Number(last.score_final || 0)
           try { this.lifetimeMaxStreak = await mod.fetchLifetimeMaxStreak('football-wordle') || 0 } catch {}
@@ -341,7 +346,7 @@ export default {
                 <div class="text-center">Pos</div>
                 <div class="text-center">Edad</div>
                 <div class="text-center">Alt</div>
-                <div class="text-center">Dorsal</div>
+                <div class="text-center"><span class="wd-lbl-long">Dorsal</span><span class="wd-lbl-short" aria-label="Dorsal">N.º</span></div>
               </div>
               <TransitionGroup name="guess-row" tag="div">
                 <div v-for="row in guessesReversed" :key="row.player.id" class="wd-row">
@@ -352,7 +357,9 @@ export default {
                     <img v-if="row.teamLogo" :src="row.teamLogo" alt="" @error="e => e.target.style.display='none'" />
                   </div>
                   <div class="wd-flap" :class="cellColor(row.leagueResult)" style="animation-delay:130ms">
-                    <img v-if="row.leagueResult === 'green' && row.leagueLogo" :src="row.leagueLogo" alt="" />
+                    <!-- La liga del jugador que probaste, verde o gris (antes solo en verde: la columna quedaba vacía) -->
+                    <img v-if="row.leagueLogo && !row.leagueImgFail" :src="row.leagueLogo" :alt="row.leagueShort" @error="row.leagueImgFail = true" />
+                    <span v-else class="text-[10px] font-bold">{{ row.leagueShort }}</span>
                   </div>
                   <div class="wd-flap" :class="cellColor(row.countryResult)" style="animation-delay:260ms">
                     <img v-if="playerFlagUrl(row.player)" :src="playerFlagUrl(row.player)" class="!rounded-sm" />
@@ -443,6 +450,9 @@ export default {
 .wd-main { min-width: 0; }
 .wd-table { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .wd-row { display: grid; grid-template-columns: 34px repeat(7, minmax(0, 1fr)); gap: 3px; }
+.wd-row-head > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wd-lbl-short { display: none; }
+@media (max-width: 400px) { .wd-lbl-long { display: none; } .wd-lbl-short { display: inline; } }
 .wd-row-head { font-size: 9px; color: rgb(100,116,139); text-transform: uppercase; letter-spacing: 0.03em; font-weight: 700; margin-bottom: 2px; }
 .wd-avatar { border-radius: 0.5rem; overflow: hidden; aspect-ratio: 1; background: rgba(51,65,85,0.4); }
 .wd-avatar img { width: 100%; height: 100%; object-fit: cover; }
@@ -451,6 +461,15 @@ export default {
   aspect-ratio: 1; perspective: 300px; animation: wdFlap 0.5s ease both;
 }
 .wd-flap img { width: 20px; height: 20px; object-fit: contain; }
+/* Celu (≤ 639 px): 8 columnas en ~343 px. Avatar más angosto, celdas un poco
+   más bajas que anchas y números a 12 px (antes 11 px mono, ~37 px por celda). */
+@media (max-width: 639px) {
+  .wd-row { grid-template-columns: 28px repeat(7, minmax(0, 1fr)); gap: 2px; }
+  .wd-row-head { font-size: 10px; letter-spacing: 0; }
+  .wd-flap { aspect-ratio: auto; min-height: 40px; font-size: 12px !important; font-family: var(--font-bug, inherit) !important; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; }
+  .wd-flap img { width: 18px; height: 18px; }
+  .wd-avatar { aspect-ratio: auto; min-height: 40px; }
+}
 @keyframes wdFlap {
   0% { transform: rotateX(0deg); opacity: 1; }
   49% { transform: rotateX(90deg); opacity: 0.25; }

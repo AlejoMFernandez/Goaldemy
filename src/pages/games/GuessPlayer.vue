@@ -263,11 +263,11 @@ export default {
 </script>
 
 <template>
-  <GameShell title="Adivina el jugador" :backPath="backPath()">
+  <GameShell title="Adiviná el jugador" :backPath="backPath()">
     <GamePreviewModal
       :open="overlayOpen && mode === 'challenge' && !reviewMode"
-      gameName="Adivina el jugador"
-      gameDescription="Hacé 10 aciertos en 30 segundos para ganar"
+      gameName="Adiviná el jugador"
+      gameDescription="Hacé 10 aciertos antes de que se acabe el reloj: 60, 45 o 30 s según la dificultad"
       :mechanic="gameMetadata.mechanic"
       :videoUrl="gameMetadata.videoUrl"
       :tips="gameMetadata.tips"
@@ -332,6 +332,7 @@ export default {
           :hide="overlayOpen || kickoff"
           :disabled-types="answered ? ['fifty_fifty','shield','extra_time','reveal_hint'] : []"
           :active-types="shieldActive ? ['shield'] : []"
+          :can-apply="canUsePowerup"
           @use="handlePowerup"
         />
 
