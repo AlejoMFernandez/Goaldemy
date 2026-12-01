@@ -108,6 +108,7 @@ export const EXTRA_ATTEMPT_ERRORS = {
   auth: 'Iniciá sesión para jugar de nuevo',
   daily_cap: 'Ya usaste los 3 intentos extra de hoy',
   unused_attempt: 'Ya tenés un intento disponible: jugalo',
+  already_won: 'Ya ganaste este desafío hoy',
   insufficient: 'No te alcanzan los Balones',
   price_changed: 'El precio cambió, revisalo',
   not_found: 'Este juego no admite intentos extra',

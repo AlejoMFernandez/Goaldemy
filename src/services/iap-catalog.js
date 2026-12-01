@@ -44,8 +44,8 @@ export const STARTER_PACK = {
 /** Platea suelta: la pista Platea del Abono del mes, sin suscripción. */
 export const PLATEA = { id: 'fulvo_platea_mes', usd: 2.99 }
 
-/** Intento extra / revancha (Balones) y topes diarios: los valida el servidor. */
-export const EXTRA_ATTEMPT = { extra: 10, revancha: 20, dailyCap: 3, free: { free: 0, pro: 1, legend: 3 } }
+/** Intento extra (Balones) y topes diarios: los valida el servidor. Sin revancha desde el 01/12/2026. */
+export const EXTRA_ATTEMPT = { extra: 10, dailyCap: 3, free: { free: 0, pro: 1, legend: 3 } }
 
 // ── Helpers ──
 

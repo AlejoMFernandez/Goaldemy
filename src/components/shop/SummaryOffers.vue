@@ -2,7 +2,8 @@
 /**
  * Ofertas del RESUMEN DE PARTIDA (se monta con una línea en GameSummaryPopup).
  *
- *  · Perdiste → "Otro intento · 10 Balones". Ganaste → "Revancha · 20 Balones".
+ *  · Perdiste → "Otro intento · 10 Balones". Si ganaste no se ofrece nada (la "revancha"
+ *    paga se sacó el 01/12/2026, decisión de Alejo).
  *    PRO: 1 gratis por día · Legend: 3. Tope: 3 intentos extra por día.
  *    El TIPO y el PRECIO los decide el servidor (get_extra_attempts / buy_extra_attempt).
  *    Sin Balones → hoja para comprar. Con anuncios prendidos y plan Gratis: "Ver anuncio".
@@ -44,7 +45,7 @@ const balance = computed(() => shellState.stats.balones || 0)
 const kind = computed(() => info.value?.kind || (props.won ? 'revancha' : 'extra'))
 const price = computed(() => Number(info.value?.price) || (kind.value === 'revancha' ? 20 : 10))
 const free = computed(() => (info.value?.free_left || 0) > 0)
-const showAttempt = computed(() => !!info.value && (info.value.left > 0 || info.value.pending > 0))
+const showAttempt = computed(() => !props.won && kind.value !== 'revancha' && !!info.value && (info.value.left > 0 || info.value.pending > 0))
 const label = computed(() => (kind.value === 'revancha' ? 'Revancha' : 'Otro intento'))
 const planName = computed(() => (info.value?.plan === 'legend' ? 'Legend' : 'PRO'))
 const showDouble = computed(() => ads.value && !doubled.value && (props.xp > 0 || props.won))
