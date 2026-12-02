@@ -420,24 +420,32 @@ export default {
                 <i v-for="i in ballsTotal" :key="i" :class="{ no: i > corrects }"></i>
               </div>
               <h2 class="big" :class="{ in: phase >= 1 }">{{ won ? '¡GANASTE!' : 'PERDISTE' }}</h2>
-              <div class="score" :class="{ in: phase >= 2 }">
-                <span class="n">{{ Math.min(corrects, winThreshold) }}<span>/{{ winThreshold }}</span></span>
-                <span class="sep"></span>
-                <span class="tx">
-                  <span>aciertos<template v-if="won && errors != null"> · precisión <strong>{{ accuracy }} %</strong></template></span>
-                  <span v-if="won && precisionLine">{{ precisionLine }}</span>
-                  <span v-else-if="!won && missing > 0">te faltaron <strong>{{ missing }}</strong></span>
-                  <span v-else-if="won && starCount === 3">¡partido perfecto!</span>
-                </span>
+              <!-- Moodboard 10: fichas con ícono en vez de texto -->
+              <div class="tiles" :class="{ in: phase >= 2 }">
+                <div class="tl ok" :aria-label="`${Math.min(corrects, winThreshold)} de ${winThreshold} aciertos`">
+                  <span class="ic" aria-hidden="true">✓</span>
+                  <b>{{ Math.min(corrects, winThreshold) }}<small>/{{ winThreshold }}</small></b>
+                </div>
+                <div v-if="errors != null || (!won && missing > 0)" class="tl bad" :aria-label="errors != null ? `${errors} errores` : `te faltaron ${missing}`">
+                  <span class="ic" aria-hidden="true">✕</span>
+                  <b>{{ errors != null ? errors : missing }}</b>
+                </div>
+                <div v-if="won && errors != null" class="tl acc" :aria-label="`precisión ${accuracy} %`">
+                  <span class="ic" aria-hidden="true">%</span>
+                  <b>{{ accuracy }}</b>
+                </div>
               </div>
             </section>
 
             <!-- 2 · XP ganada -->
             <section v-if="!guest" class="tbl" :class="{ in: phase >= 3 }" aria-label="XP ganada">
-              <div v-for="(r, i) in rows" :key="i" class="row" :style="{ animationDelay: r.delay }">
-                <span class="dot" :style="{ background: r.dot }"></span>
-                <span class="lb">{{ r.label }}</span>
-                <span class="v">+{{ fmt(r.xp) }}</span>
+              <div class="tot">
+                <span class="x">+{{ fmt(animatedXp) }} XP</span>
+              </div>
+              <div v-if="rows.length > 1" class="chips">
+                <span v-for="(r, i) in rows" :key="i" class="chip" :style="{ animationDelay: r.delay }" :title="r.label">
+                  <span class="dot" :style="{ background: r.dot }"></span>+{{ fmt(r.xp) }} <span class="lb">{{ r.label }}</span>
+                </span>
               </div>
               <div v-if="showStreak" class="row rk" :class="{ cut: !won && rkPhase >= 2 }">
                 <span class="dot" style="background:#fb923c"></span>
@@ -447,10 +455,6 @@ export default {
                   <span v-if="!(rkPhase >= 3)" class="old">×{{ streakBefore }}</span>
                   <span v-else class="nw">×{{ won ? streakAfter : 0 }}</span>
                 </span>
-              </div>
-              <div class="tot">
-                <span class="k">TOTAL</span>
-                <span class="x">+{{ fmt(animatedXp) }} XP</span>
               </div>
             </section>
 
@@ -566,15 +570,15 @@ export default {
 .is-loss .big { background: linear-gradient(180deg, #ffffff 0%, #fecaca 45%, #ef4444 100%); -webkit-background-clip: text; background-clip: text; filter: drop-shadow(0 3px 0 rgba(69, 10, 10, .9)); }
 .big.in { animation: sm-title .45s cubic-bezier(.2, .9, .3, 1.2) forwards; }
 @keyframes sm-title { 0% { transform: scale(1.4); opacity: 0; } 100% { transform: none; opacity: 1; } }
-.score { display: flex; align-items: center; gap: 12px; margin-top: 2px; opacity: 0; transition: opacity .4s; }
-.score.in { opacity: 1; }
-.score .n { font-family: var(--font-bug); font-weight: 800; font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums; }
-.score .n span { color: #475569; }
-.score .sep { width: 1px; height: 22px; background: rgba(255, 255, 255, .15); }
-.score .tx { display: flex; flex-direction: column; font-size: 11.5px; color: #94a3b8; line-height: 1.3; }
-.score strong { color: #e2e8f0; }
-
-/* tabla de XP */
+.tiles { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.tiles .tl { height: 80px; border-radius: 16px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 0; transform: translateY(10px) scale(.92); }
+.tiles.in .tl { animation: sm-tile .45s cubic-bezier(.22, 1.2, .36, 1) both; }
+.tiles.in .tl:nth-child(2) { animation-delay: .08s; } .tiles.in .tl:nth-child(3) { animation-delay: .16s; }
+@keyframes sm-tile { to { opacity: 1; transform: none; } }
+.tiles .ic { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 14px; color: #0b1024; }
+.tiles .ok .ic { background: #4ade80; } .tiles .bad .ic { background: #f87171; } .tiles .acc .ic { background: #fcd34d; }
+.tiles b { font-family: var(--font-bug); font-weight: 800; font-size: 26px; line-height: 1; font-variant-numeric: tabular-nums; }
+.tiles b small { font-size: 16px; color: #64748b; }
 .tbl { border-radius: 18px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .08); overflow: hidden; opacity: 0; transition: opacity .3s; }
 .tbl.in { opacity: 1; }
 .row { min-height: 36px; padding: 0 14px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
@@ -589,9 +593,14 @@ export default {
 .row .fl svg.out { color: #475569; }
 .row.cut .lb, .row.cut .fl { color: #fca5a5; }
 .row .fl .nw { animation: sm-row .3s ease-out both; }
-.tot { padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; background: rgba(251, 191, 36, .08); }
+.tot { padding: 12px 14px 6px; display: flex; align-items: center; justify-content: center; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 4px 12px 12px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: rgba(255, 255, 255, .05); font-family: var(--font-bug); font-weight: 800; font-size: 14px; color: #fde68a; }
+.tbl.in .chip { animation: sm-row .3s ease-out both; }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; }
+.chip .lb { font-family: inherit; font-weight: 700; font-size: 11px; color: #94a3b8; }
 .tot .k { font-family: var(--font-bug); font-weight: 800; font-size: 16px; letter-spacing: 1px; color: #fde68a; }
-.tot .x { font-family: var(--font-bug); font-weight: 800; font-size: 26px; line-height: 1; color: #fde68a; font-variant-numeric: tabular-nums; }
+.tot .x { font-family: var(--font-bug); font-weight: 800; font-size: 40px; line-height: 1; color: #fde68a; font-variant-numeric: tabular-nums; }
 
 /* nivel */
 .lvl { display: flex; flex-direction: column; gap: 6px; opacity: 0; transition: opacity .3s; }
@@ -654,7 +663,7 @@ export default {
 .sm-fade-leave-active { transition: opacity .2s ease; }
 .sm-fade-enter-from, .sm-fade-leave-to { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .sm, .big.in, .stars svg.in, .tbl.in .row, .row .fl .nw, .lr .nv.pop, .lr .bar .up, .lr .bar .combo { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  .sm, .big.in, .stars svg.in, .tbl.in .row, .tbl.in .chip, .tiles.in .tl, .row .fl .nw, .lr .nv.pop, .lr .bar .up, .lr .bar .combo { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
   .sm-conf i { animation: none; opacity: .5; }
 }
 </style>
