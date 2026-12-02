@@ -150,7 +150,7 @@ export async function getPublicProfile(id) {
 // Busca perfiles públicos por nombre (ya no por email: los mails son privados).
 export async function searchPublicProfiles(q, limit = 10) {
     // Sacamos los comodines de LIKE y lo que PostgREST usa como separador.
-    const term = (q || '').trim().replace(/[%_*,()\]/g, ' ').trim()
+    const term = (q || '').trim().replace(/[%_*,()\\]/g, ' ').trim()
     if (!term) return { data: [], error: null }
     return queryPublicProfiles('id, display_name, avatar_url', (qb) => qb.ilike('display_name', `%${term}%`).limit(limit))
 }
