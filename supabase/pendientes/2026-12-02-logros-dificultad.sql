@@ -8,8 +8,8 @@
 --  · Bajan de categoría (sin escena, aviso chico) y dan menos XP, porque salen solos:
 --      En racha (5 seguidos)      30 → 15 XP   (raro → común)
 --      Imparable (10 seguidos)    65 → 35 XP   (épico → raro)
---      Hat-trick (3 juegos/día)   70 → 40 XP   (épico → raro)
---      Ojo de halcón (Crack ≤3)   80 → 40 XP   (épico → raro)
+--      Hat-trick (3 juegos/día)   70 → 35 XP   (épico → raro)
+--      Ojo de halcón (Crack ≤3)   80 → 35 XP   (épico → raro)
 --  · Máquina (15 seguidos) pasa de legendario a épico (la rareza vive en
 --    src/services/achievement-icons.js; acá sólo XP y descripción).
 --  Lo ya desbloqueado no se toca.
@@ -19,8 +19,8 @@ BEGIN;
 
 UPDATE public.achievements SET points = 15 WHERE code = 'streak_5';
 UPDATE public.achievements SET points = 35 WHERE code = 'streak_10';
-UPDATE public.achievements SET points = 40 WHERE code = 'hat_trick';
-UPDATE public.achievements SET points = 40 WHERE code = 'ojo_halcon';
+UPDATE public.achievements SET points = 35 WHERE code = 'hat_trick';
+UPDATE public.achievements SET points = 35 WHERE code = 'ojo_halcon';
 UPDATE public.achievements SET description = 'Ganá 10 partidas sin ningún error' WHERE code = 'perfectionist';
 
 CREATE OR REPLACE FUNCTION public._achievement_check(p_uid UUID, p_code TEXT)

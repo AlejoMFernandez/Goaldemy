@@ -17,6 +17,7 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { fcmFromEnv, sendMany, streakMessage, firstName, type PushMessage } from '../_shared/fcm.ts'
+import { verifySharedSecret } from '../_shared/signatures.ts'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -27,9 +28,11 @@ type Kind = typeof KINDS[number] | string
 serve(async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'Método no permitido' })
 
-  const cronSecret = Deno.env.get('CRON_SECRET')
-  if (!cronSecret) return json(500, { error: 'CRON_SECRET no configurado' })
-  if (req.headers.get('x-goaldemy-cron-secret') !== cronSecret) return json(401, { error: 'No autorizado' })
+  // CRON_SECRET obligatorio: sin secreto configurado → 500, nunca abierta.
+  const auth = verifySharedSecret(req.headers.get('x-goaldemy-cron-secret'), Deno.env.get('CRON_SECRET'))
+  if (!auth.ok) return auth.reason === 'secret_not_configured'
+    ? json(500, { error: 'CRON_SECRET no configurado' })
+    : json(401, { error: 'No autorizado' })
 
   let payload: Record<string, unknown> = {}
   try { payload = await req.json() } catch { /* body vacío */ }
@@ -100,6 +103,6 @@ serve(async (req) => {
     return json(200, { ok: true, kind, users: userIds.length, tokens: items.length, sent, failed, removed: dead.length })
   } catch (e) {
     console.error('send-push error:', e)
-    return json(500, { error: (e as Error).message || 'Error interno' })
+    return json(500, { error: 'Error interno' })
   }
 })

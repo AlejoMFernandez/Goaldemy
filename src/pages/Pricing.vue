@@ -29,7 +29,9 @@ const checkoutLoading = ref(null)
 const openFaq = ref(null)
 const confirmPlan = ref(null) // plan pendiente de confirmar antes de ir a Mercado Pago
 const accountEmail = computed(() => getAuthUser()?.email || '')
-const useOtherEmail = ref(false)     // ¿paga con otra cuenta de Mercado Pago?
+// 'once' = pago único (cualquier cuenta de MP, tarjeta o efectivo; no se renueva solo)
+// 'auto' = suscripción con débito automático (MP exige el e-mail EXACTO de la cuenta que paga)
+const mpMode = ref('once')
 const billingEmail = ref('')         // mail de MP alternativo
 const emailError = ref('')
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -102,8 +104,8 @@ function askSubscribe(plan) {
     return
   }
   // Reset del campo de mail de facturación en cada apertura.
-  useOtherEmail.value = false
-  billingEmail.value = ''
+  mpMode.value = 'once'
+  billingEmail.value = accountEmail.value
   emailError.value = ''
   confirmPlan.value = plan
 }
@@ -115,10 +117,10 @@ async function confirmCheckout() {
 
   // Si eligió pagar con otra cuenta, validamos el mail antes de redirigir.
   let payerEmail = null
-  if (useOtherEmail.value) {
+  if (mpMode.value === 'auto') {
     const val = billingEmail.value.trim()
     if (!EMAIL_RE.test(val)) {
-      emailError.value = 'Ingresá un e-mail válido'
+      emailError.value = 'Ingresá el e-mail de tu cuenta de Mercado Pago'
       return
     }
     emailError.value = ''
@@ -127,7 +129,7 @@ async function confirmCheckout() {
 
   checkoutLoading.value = plan.slug
   try {
-    await startCheckout(plan.slug, 'mercadopago', payerEmail, period.value)
+    await startCheckout(plan.slug, 'mercadopago', payerEmail, period.value, mpMode.value)
   } catch (e) {
     pushErrorToast(e.message || 'Error al iniciar el pago')
     checkoutLoading.value = null
@@ -362,44 +364,45 @@ onMounted(async () => {
                 </li>
               </ul>
 
-              <!-- Aviso Mercado Pago -->
-              <div class="rounded-xl border border-white/10 bg-white/[0.03] p-3 flex gap-2.5 mb-4">
-                <svg class="w-5 h-5 text-slate-300 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                <p class="text-xs text-slate-300 leading-relaxed">
-                  Al continuar te llevamos a <strong class="text-white">Mercado Pago</strong> para completar el pago de forma segura. Podés pagar con tarjeta, débito, dinero en cuenta o efectivo. Cancelás cuando quieras.
-                </p>
+              <!-- Cómo pagar: pago único (cualquier cuenta) o débito automático (mail exacto) -->
+              <div class="grid gap-2 mb-4" role="radiogroup" aria-label="Cómo querés pagar">
+                <button type="button" role="radio" :aria-checked="mpMode === 'once'" class="pm-opt" :class="{ on: mpMode === 'once' }" @click="mpMode = 'once'">
+                  <span class="pm-dot" aria-hidden="true"></span>
+                  <span class="flex-1 text-left">
+                    <span class="block text-sm font-bold text-white">Pago único · {{ period === 'annual' ? '12 meses' : '1 mes' }} <span class="ml-1 rounded-md bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-extrabold text-emerald-300 align-middle">RECOMENDADO</span></span>
+                    <span class="block text-xs text-slate-400 leading-relaxed mt-0.5">Con cualquier cuenta de Mercado Pago, tarjeta o efectivo. No se renueva solo: cuando termine, lo pagás de nuevo si querés seguir.</span>
+                  </span>
+                </button>
+                <button type="button" role="radio" :aria-checked="mpMode === 'auto'" class="pm-opt" :class="{ on: mpMode === 'auto' }" @click="mpMode = 'auto'">
+                  <span class="pm-dot" aria-hidden="true"></span>
+                  <span class="flex-1 text-left">
+                    <span class="block text-sm font-bold text-white">Débito automático</span>
+                    <span class="block text-xs text-slate-400 leading-relaxed mt-0.5">Se cobra solo cada {{ period === 'annual' ? 'año' : 'mes' }}. Cancelás cuando quieras.</span>
+                  </span>
+                </button>
               </div>
 
-              <!-- E-mail de facturación (opcional) -->
-              <div class="mb-5">
-                <p class="text-xs text-slate-400 leading-relaxed mb-2">
-                  La suscripción se cobra a tu cuenta de Mercado Pago con el e-mail
-                  <strong class="text-slate-200">{{ accountEmail }}</strong>.
-                </p>
-                <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-                  <input type="checkbox" v-model="useOtherEmail" class="accent-indigo-500 w-4 h-4 rounded" />
-                  Mi cuenta de Mercado Pago usa otro e-mail
-                </label>
-
-                <Transition name="faq-expand">
-                  <div v-if="useOtherEmail" class="mt-3">
-                    <input
-                      v-model="billingEmail"
-                      type="email"
-                      inputmode="email"
-                      autocomplete="email"
-                      placeholder="tu-email-de-mercadopago@ejemplo.com"
-                      class="w-full rounded-xl border bg-slate-900/60 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none transition focus:border-violet-400/60"
-                      :class="emailError ? 'border-red-500/60' : 'border-white/15'"
-                      @keyup.enter="confirmCheckout"
-                    />
-                    <p v-if="emailError" class="text-xs text-red-400 mt-1.5">{{ emailError }}</p>
-                    <p v-else class="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
-                      Usá el e-mail con el que iniciás sesión en Mercado Pago. Tu plan de Fulvo se activa igual en <strong class="text-slate-400">{{ accountEmail }}</strong>.
-                    </p>
-                  </div>
-                </Transition>
-              </div>
+              <!-- Débito automático: Mercado Pago exige el mail EXACTO de la cuenta que paga -->
+              <Transition name="faq-expand">
+                <div v-if="mpMode === 'auto'" class="mb-4">
+                  <label for="pm-mp-email" class="block text-xs font-semibold text-slate-300 mb-1.5">E-mail de tu cuenta de Mercado Pago</label>
+                  <input
+                    id="pm-mp-email"
+                    v-model="billingEmail"
+                    type="email"
+                    inputmode="email"
+                    autocomplete="email"
+                    placeholder="el-mail-con-el-que-entrás-a-mercadopago@ejemplo.com"
+                    class="w-full rounded-xl border bg-slate-900/60 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 outline-none transition focus:border-violet-400/60"
+                    :class="emailError ? 'border-red-500/60' : 'border-white/15'"
+                    @keyup.enter="confirmCheckout"
+                  />
+                  <p v-if="emailError" class="text-xs text-red-400 mt-1.5">{{ emailError }}</p>
+                  <p v-else class="text-[11px] text-slate-500 mt-1.5 leading-relaxed">
+                    Tiene que ser el mismo con el que entrás a Mercado Pago (puede ser distinto al de FULVO). Si no coincide, Mercado Pago rechaza el pago. El plan se activa igual en <strong class="text-slate-400">{{ accountEmail }}</strong>.
+                  </p>
+                </div>
+              </Transition>
 
               <!-- Acciones -->
               <div class="flex gap-3">
@@ -413,7 +416,7 @@ onMounted(async () => {
                   :class="planStyle(confirmPlan.slug).cta"
                 >
                   <span v-if="checkoutLoading" class="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin"></span>
-                  {{ checkoutLoading ? 'Redirigiendo…' : 'Pagar con Mercado Pago' }}
+                  {{ checkoutLoading ? 'Redirigiendo…' : (mpMode === 'once' ? 'Pagar con Mercado Pago' : 'Suscribirme') }}
                 </button>
               </div>
             </div>
@@ -426,6 +429,10 @@ onMounted(async () => {
 
 <style scoped>
 .font-bug { font-family: var(--font-bug); }
+.pm-opt { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 12px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .03); transition: border-color .2s, background .2s; }
+.pm-opt.on { border-color: rgba(167, 139, 250, .7); background: rgba(139, 92, 246, .1); }
+.pm-dot { width: 18px; height: 18px; margin-top: 1px; flex: none; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .35); }
+.pm-opt.on .pm-dot { border-color: #a78bfa; box-shadow: inset 0 0 0 4px #0b1024, inset 0 0 0 10px #a78bfa; }
 .pm-glow { background: radial-gradient(70% 45% at 50% 18%, rgba(217, 70, 239, 0.22), transparent 70%), radial-gradient(60% 30% at 50% 50%, rgba(251, 191, 36, 0.12), transparent 70%); }
 .pm-beam { animation: pmbeam 4s ease-in-out infinite; }
 @keyframes pmbeam { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.9; } }

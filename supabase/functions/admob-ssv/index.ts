@@ -11,6 +11,12 @@
 //  Firma válida → siempre 200 (aunque el premio se rechace por topes), así AdMob
 //  no reintenta. Firma inválida → 403.
 //
+//  Seguridad (S2, 2026-12-01): ventana de tiempo sobre el parámetro firmado
+//  `timestamp` (ADMOB_SSV_MAX_AGE_SEC, 2 h por defecto, igual que el vencimiento
+//  del nonce): fuera de ventana → 200 sin acreditar (no tiene sentido que AdMob
+//  reintente). Un user_id que no es UUID se rechaza (no se "ignora").
+//  No hay secreto propio: la firma es de Google y no se puede apagar.
+//
 //  Requiere supabase/pendientes/2026-11-28-monetizacion.sql.
 //  Deploy: supabase functions deploy admob-ssv --no-verify-jwt
 //  En AdMob → unidad de anuncio con premio → "Verificación del lado del servidor":
@@ -18,6 +24,7 @@
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { withinWindow } from '../_shared/signatures.ts'
 
 const KEYS_URL = 'https://www.gstatic.com/admob/reward/verifier-keys.json'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -106,6 +113,13 @@ serve(async (req) => {
   const tx = p.get('transaction_id') || ''
   // El botón "Verificar URL" de AdMob manda una llamada firmada sin datos: OK.
   if (!UUID_RE.test(nonce)) return json({ received: true, test: true })
+
+  const maxAgeSec = Number(Deno.env.get('ADMOB_SSV_MAX_AGE_SEC') || 7200)
+  if (!withinWindow(Number(p.get('timestamp')), Date.now(), maxAgeSec * 1000)) {
+    console.warn('admob-ssv: timestamp fuera de ventana', p.get('timestamp'))
+    return json({ received: true, ignored: 'timestamp_out_of_window' })
+  }
+  if (userId && !UUID_RE.test(userId)) return json({ received: true, ignored: 'bad_user_id' })
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
   const { data, error } = await db.rpc('ad_reward_fulfill', {
