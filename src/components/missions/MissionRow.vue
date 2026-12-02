@@ -38,6 +38,8 @@ const rewardLabel = computed(() => {
         {{ m.title }}
         <span v-if="m.kind === 'progressive'" class="mrow-tier">Nv {{ m.tier }}</span>
       </span>
+      <!-- Cómo se avanza (antes sólo había título y barra: no se entendía qué contaba) -->
+      <span v-if="m.how && m.state !== 'done'" class="mrow-how">{{ m.how }}</span>
       <span class="mrow-bar" role="progressbar" :aria-valuenow="m.progress" aria-valuemin="0" :aria-valuemax="m.target" :aria-label="`${m.title}: ${m.progress} de ${m.target}`">
         <span class="mrow-fill" :style="{ width: pct, background: barFill }"></span>
         <span class="mrow-count" :class="{ 'is-full': full }">{{ m.progress }} / {{ m.target }}</span>
@@ -75,6 +77,7 @@ const rewardLabel = computed(() => {
   font-weight: 700; font-size: 14px; color: #f1f5f9; line-height: 1.2;
 }
 .is-done .mrow-title { text-decoration: line-through; color: #64748b; }
+.mrow-how { margin-top: -2px; font-size: 12px; line-height: 1.35; color: #94a3b8; }
 .mrow-tier {
   flex-shrink: 0; padding: 1px 6px; border-radius: 999px; background: rgba(251,191,36,.14);
   color: #fcd34d; font-family: var(--font-bug); font-weight: 800; font-size: 11px; letter-spacing: .02em;

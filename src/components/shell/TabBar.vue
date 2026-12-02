@@ -12,8 +12,8 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { getUnclaimedCount, notificationsState } from '../../stores/notifications'
-import { tapHaptic } from './shell-state'
-import { NAV_TABS, isTabActive } from './nav-tabs'
+import { tapHaptic, shellState } from './shell-state'
+import { NAV_TABS, isTabActive, tabTarget } from './nav-tabs'
 
 const route = useRoute()
 const router = useRouter()
@@ -28,8 +28,9 @@ function isActive(tab) {
 }
 function go(tab) {
   tapHaptic()
-  if (route.path === tab.to) { window.scrollTo({ top: 0, behavior: 'smooth' }); return }
-  router.push(tab.to)
+  const to = tabTarget(tab, !!shellState.user?.id)
+  if (route.path === to) { window.scrollTo({ top: 0, behavior: 'smooth' }); return }
+  router.push(to)
 }
 </script>
 

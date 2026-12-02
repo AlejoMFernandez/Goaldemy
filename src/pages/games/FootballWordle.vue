@@ -13,6 +13,8 @@ import { colorsForTeam } from '../../services/team-colors'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
 import ScoreBug from '../../components/game/ScoreBug.vue'
+import * as fx from '../../services/game-fx'
+import { soundManager } from '../../services/sounds'
 import PlayerSearch from '../../components/game/PlayerSearch.vue'
 
 const CONTINENTS = {
@@ -58,6 +60,9 @@ function evaluateGuess(g, t) {
   }
 }
 
+// Lo que tarda en darse vuelta una fila entera (7 casillas × 130 ms + 500 ms de giro)
+const ROW_REVEAL_MS = 1350
+
 export default {
   name: 'FootballWordle',
   components: { GameShell, GamePreviewModal, GameSummaryPopup, ScoreBug, PlayerSearch },
@@ -69,6 +74,10 @@ export default {
       target: null,
       guesses: [],
       won: false,
+      // La ficha del misterioso se revela recién cuando terminan de darse vuelta las casillas
+      revealDone: true,
+      lastRowDone: true,   // la última fila ya terminó de darse vuelta (recién ahí destapa pistas)
+      winStamp: false,
       gameOver: false,
       maxGuesses: 6,
       // mode & session
@@ -97,6 +106,7 @@ export default {
     }
   },
   computed: {
+    ended() { return this.gameOver && this.revealDone },
     gameMetadata() { return getGameMetadata('football-wordle') },
     guessedIds() {
       const s = new Set()
@@ -110,7 +120,8 @@ export default {
     // se muestra en la ficha del misterioso.
     revealed() {
       const r = { team: false, league: false, country: false, position: false, dorsal: false }
-      for (const g of this.guesses) {
+      const done = this.lastRowDone ? this.guesses : this.guesses.slice(0, -1)
+      for (const g of done) {
         if (g.teamResult === 'green') r.team = true
         if (g.leagueResult === 'green') r.league = true
         if (g.countryResult === 'green') r.country = true
@@ -124,7 +135,7 @@ export default {
     shirtColors() {
       const dim = { primary: 'hsl(220 14% 30%)', secondary: 'hsl(220 14% 45%)' }
       if (!this.target) return dim
-      return (this.revealed.team || this.gameOver) ? colorsForTeam(this.target.teamId) : dim
+      return (this.revealed.team || this.ended) ? colorsForTeam(this.target.teamId) : dim
     },
   },
   async mounted() {
@@ -193,16 +204,44 @@ export default {
 
       const row = evaluateGuess(player, this.target)
       this.guesses.push(row)
+      this.playRowSounds(row)
+      this.lastRowDone = false
+      clearTimeout(this._rowT)
+      this._rowT = setTimeout(() => { this.lastRowDone = true }, ROW_REVEAL_MS)
 
       if (player.id === this.target.id) {
         this.won = true
+        this.revealDone = false
         this.gameOver = true
+        setTimeout(() => this.onRevealEnd(true), ROW_REVEAL_MS)
         this.score = (GAME_SCORING['football-wordle']?.pointsPerCorrect || 150)
         if (this.mode === 'challenge') this.finishChallenge('win')
       } else if (this.guesses.length >= this.maxGuesses) {
+        this.revealDone = false
         this.gameOver = true
+        setTimeout(() => this.onRevealEnd(false), ROW_REVEAL_MS)
         if (this.mode === 'challenge') this.finishChallenge('loss')
       }
+    },
+    // Un sonido por casilla, al ritmo en que se dan vuelta: verde / amarilla / gris suenan distinto
+    playRowSounds(row) {
+      const keys = ['teamResult', 'leagueResult', 'countryResult', 'posResult', 'ageResult', 'heightResult', 'dorsalResult']
+      keys.forEach((k, i) => {
+        const r = row[k]
+        setTimeout(() => soundManager.play(r === 'green' ? 'pop' : r === 'yellow' ? 'blip' : 'tick'), 250 + i * 130)
+      })
+    },
+    // Terminó de darse vuelta la última fila: ahora sí se revela la ficha (y se festeja si era él)
+    onRevealEnd(win) {
+      this.revealDone = true
+      if (!win) return
+      this.winStamp = true
+      soundManager.play('correct')
+      soundManager.play('stamp')
+      this.$nextTick(() => {
+        const el = this.$refs.ficha
+        if (el) { const c = fx.center(el); fx.sparks(c.x, c.y, 30, ['#fff', '#fcd34d', '#4ade80'], c.w * 0.7) }
+      })
     },
     async checkAvailability() {
       this.availability = await isChallengeAvailable('football-wordle')
@@ -226,12 +265,13 @@ export default {
       this.overlayOpen = false
     },
     async finishChallenge(result) {
+      const t0 = Date.now()
       if (result === 'win') {
         this.xpEarned = this.difficultyConfig?.xpCompletion || 175
-        setTimeout(() => celebrateGameWin(), 100)
+        setTimeout(() => celebrateGameWin(), ROW_REVEAL_MS + 250)
       } else {
         this.xpEarned = 0
-        setTimeout(() => announceGameLoss(), 100)
+        setTimeout(() => announceGameLoss(), ROW_REVEAL_MS + 100)
       }
       if (this.xpEarned > 0) {
         await awardXpBatch({ gameCode: 'football-wordle', totalXp: this.xpEarned, corrects: this.won ? 1 : 0, sessionId: this.sessionId }).catch(() => {})
@@ -257,7 +297,8 @@ export default {
           }
         })
       } catch {}
-      const delayMs = GAME_SCORING['football-wordle']?.summaryDelayMs ?? 2000
+      // El resumen sale cuando se vio la revelación (y no más tarde que eso + la red)
+      const delayMs = Math.max(0, ROW_REVEAL_MS + (result === 'win' ? 1300 : 1000) - (Date.now() - t0))
       setTimeout(() => {
         this.progressShown = this.beforePercent
         this.showSummary = true
@@ -297,34 +338,35 @@ export default {
 
         <div class="wd-layout">
           <!-- FICHA DEL MISTERIOSO -->
-          <div class="wd-ficha">
+          <div ref="ficha" class="wd-ficha" :class="{ win: winStamp }">
             <div class="wd-shirt" :style="{ '--shirt-color': shirtColors.primary, '--shirt-secondary': shirtColors.secondary }">
-              <span class="wd-shirt-num">{{ (revealed.dorsal || gameOver) ? (target.shirtNumber || '?') : '?' }}</span>
+              <span class="wd-shirt-num">{{ (revealed.dorsal || ended) ? (target.shirtNumber || '?') : '?' }}</span>
             </div>
-            <p v-if="gameOver" class="text-center" :class="won ? 'text-emerald-400' : 'text-white'">
+            <span v-if="winStamp" class="wd-stamp" aria-hidden="true">¡ES ÉL!</span>
+            <p v-if="ended" class="text-center" :class="won ? 'text-emerald-400' : 'text-white'">
               <span class="font-display font-bold text-base leading-tight block">{{ target.name }}</span>
               <span v-if="!won" class="text-red-400/80 text-xs">No lo adivinaste</span>
             </p>
-            <p v-else class="text-slate-300 text-xs font-medium text-center">¿Quién es el crack?</p>
+            <p v-else-if="!gameOver" class="text-slate-300 text-xs font-medium text-center">¿Quién es el crack?</p>
 
             <div class="wd-icons">
-              <div class="wd-icon" :class="(revealed.team || gameOver) ? 'on' : ''">
-                <img v-if="(revealed.team || gameOver) && target.teamLogo" :src="target.teamLogo" alt="" @error="e=>e.target.style.display='none'" />
+              <div class="wd-icon" :class="(revealed.team || ended) ? 'on' : ''">
+                <img v-if="(revealed.team || ended) && target.teamLogo" :src="target.teamLogo" alt="" @error="e=>e.target.style.display='none'" />
                 <span v-else class="wd-icon-lock">🔒</span>
-                <span class="wd-icon-lbl">{{ (revealed.team || gameOver) ? target.teamName : 'Equipo' }}</span>
+                <span class="wd-icon-lbl">{{ (revealed.team || ended) ? target.teamName : 'Equipo' }}</span>
               </div>
-              <div class="wd-icon" :class="(revealed.league || gameOver) ? 'on' : ''">
-                <img v-if="(revealed.league || gameOver) && targetLeagueLogo" :src="targetLeagueLogo" alt="" />
+              <div class="wd-icon" :class="(revealed.league || ended) ? 'on' : ''">
+                <img v-if="(revealed.league || ended) && targetLeagueLogo" :src="targetLeagueLogo" alt="" />
                 <span v-else class="wd-icon-lock">🔒</span>
                 <span class="wd-icon-lbl">Liga</span>
               </div>
-              <div class="wd-icon" :class="(revealed.country || gameOver) ? 'on' : ''">
-                <img v-if="(revealed.country || gameOver) && playerFlagUrl(target)" :src="playerFlagUrl(target)" class="!rounded-sm" />
+              <div class="wd-icon" :class="(revealed.country || ended) ? 'on' : ''">
+                <img v-if="(revealed.country || ended) && playerFlagUrl(target)" :src="playerFlagUrl(target)" class="!rounded-sm" />
                 <span v-else class="wd-icon-lock">🔒</span>
-                <span class="wd-icon-lbl">{{ (revealed.country || gameOver) ? countryNameEs(target.cname) : 'País' }}</span>
+                <span class="wd-icon-lbl">{{ (revealed.country || ended) ? countryNameEs(target.cname) : 'País' }}</span>
               </div>
-              <div class="wd-icon" :class="(revealed.position || gameOver) ? 'on' : ''">
-                <span v-if="(revealed.position || gameOver)" class="wd-icon-pos">{{ targetPosLabel }}</span>
+              <div class="wd-icon" :class="(revealed.position || ended) ? 'on' : ''">
+                <span v-if="(revealed.position || ended)" class="wd-icon-pos">{{ targetPosLabel }}</span>
                 <span v-else class="wd-icon-lock">🔒</span>
                 <span class="wd-icon-lbl">Posición</span>
               </div>
@@ -445,6 +487,12 @@ export default {
 .wd-icon-pos { font-family: var(--font-display, inherit); font-weight: 700; font-size: 13px; color: #fff; }
 .wd-icon-lbl { font-size: 8px; text-transform: uppercase; letter-spacing: 0.03em; color: rgb(148,163,184); text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wd-icon.on .wd-icon-lbl { color: rgb(209,250,229); }
+/* Acierto: sello sobre la ficha + borde verde */
+.wd-ficha { position: relative; }
+.wd-ficha.win { box-shadow: 0 0 0 2px rgba(74, 222, 128, .7), 0 0 26px rgba(74, 222, 128, .35); border-radius: 16px; }
+.wd-stamp { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 3px 10px; border-radius: 8px; border: 2px solid #4ade80; color: #4ade80; background: rgba(5, 46, 22, .85); font-weight: 900; font-size: 15px; letter-spacing: .06em; transform: rotate(8deg); animation: wdStamp .45s cubic-bezier(.34, 1.56, .64, 1) both; pointer-events: none; }
+@keyframes wdStamp { from { opacity: 0; transform: rotate(8deg) scale(2.4); } to { opacity: 1; transform: rotate(8deg); } }
+@media (prefers-reduced-motion: reduce) { .wd-stamp { animation: none; } }
 @keyframes wdIconPop { 0% { transform: scale(0.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
 
 .wd-main { min-width: 0; }

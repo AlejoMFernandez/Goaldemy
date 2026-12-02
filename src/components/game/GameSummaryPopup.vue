@@ -78,6 +78,8 @@ export default {
     const xpBarWidth = ref(0)
     const levelShown = ref(null)
     const levelPop = ref(false)
+    const levelFlash = ref(false)   // "¡Nivel N!" adentro de la barra, un momento
+    let flashTimer = 0
     const claimGate = ref(false)
     const guestPreview = computed(() => computeGuestRewards(props.corrects, props.winThreshold))
     const guestSummary = ref({ count: 0, games: [], xp: 0, fichas: 0 })
@@ -252,17 +254,23 @@ export default {
           const total = Math.max(1, (props.levelAfter || 0) - (props.levelBefore || 0))
           let i = 0
           const cycle = (start) => {
-            const dur = Math.max(320, 700 - i * 200)
+            // La primera vuelta tranquila; las siguientes cada vez más rápidas (sin bajar de 0,4 s
+            // para que se vea la barra llenarse entera en cada nivel)
+            const dur = Math.max(400, Math.round(950 * Math.pow(0.7, i)))
             animateBar(start, 100, dur, () => {
               i++
               levelShown.value = (props.levelBefore || 0) + i
               levelPop.value = false
               requestAnimationFrame(() => { levelPop.value = true })
+              // ¡PUM! en cada nivel: chico en los intermedios, el grande en el último
+              soundManager.play(i >= total ? 'pum' : 'pumSmall')
+              levelFlash.value = true
+              clearTimeout(flashTimer); flashTimer = setTimeout(() => { levelFlash.value = false }, i >= total ? 1400 : 520)
               if (total > 1) barCombo.value = i
               const el = barEl.value
               if (el) { const rc = el.getBoundingClientRect(); sparks(rc.right - 4, rc.top + rc.height / 2, 14, ['#fcd34d', '#fff'], 50) }
               xpBarWidth.value = 0
-              if (i < total) T(() => cycle(0), 220)
+              if (i < total) T(() => cycle(0), 260)
               else animateBar(0, props.progressShown || props.afterPercent || 0, 600)
             })
           }
@@ -371,7 +379,7 @@ export default {
 
     return { barCombo, barEl, slug,
       phase, won, animatedXp, starsRevealed, starCount, accuracy, precisionLine, missing, ballsTotal, xpBarWidth,
-      levelShown, levelPop, claimGate, guestPreview, guestSummary, guestTotalXp, guestShowsAccumulated,
+      levelShown, levelPop, levelFlash, claimGate, guestPreview, guestSummary, guestTotalXp, guestShowsAccumulated,
       subLine, totalXp, chips, didLevelUp, nextPrize, nextPrizeTypeLabel, perCorrect,
       streakBefore, streakAfter, rkPhase, showStreak, flamesShown, FLAME_PATH,
       shared, onShare, onContinue, nextHref, nextIsGame, cardEl, starEls, flameNewEl, flamesEl,
@@ -453,8 +461,8 @@ export default {
                 <span ref="barEl" class="bar">
                   <i class="gold" :style="{ width: xpBarWidth + '%' }"></i>
                   <i class="base" :style="{ width: basePct + '%' }"></i>
-                  <span v-if="xpLabel" class="lbl">{{ xpLabel }}</span>
-                  <span v-if="levelPop" class="up">¡Nivel {{ levelShown }}!</span>
+                  <span v-if="xpLabel && !levelFlash" class="lbl">{{ xpLabel }}</span>
+                  <span v-if="levelFlash" :key="'up' + levelShown" class="up">¡NIVEL {{ levelShown }}!</span>
                   <span v-if="barCombo > 1" :key="'bc' + barCombo" class="combo">×{{ barCombo }}</span>
                 </span>
                 <span class="nx">{{ (levelShown || 0) + 1 }}</span>
@@ -597,9 +605,10 @@ export default {
 .lr .bar .gold { background: linear-gradient(90deg, #fde68a, #fbbf24); }
 .lr .bar .base { background: linear-gradient(90deg, #34d399, #22d3ee, #818cf8); }
 .lr .bar .lbl { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-bug); font-weight: 800; font-size: 13px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
-.lr .bar .up { position: absolute; left: 50%; top: -6px; transform: translate(-50%, -100%); font-family: var(--font-bug); font-weight: 800; text-transform: uppercase; letter-spacing: .06em; font-size: 15px; color: #fcd34d; white-space: nowrap; text-shadow: 0 0 14px rgba(252, 211, 77, .8); animation: sm-up 2s ease forwards; }
+.lr .bar .up { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-bug); font-weight: 800; letter-spacing: .06em; font-size: 13px; color: #fde68a; white-space: nowrap; text-shadow: 0 1px 2px #000, 0 0 10px rgba(252, 211, 77, .9); animation: sm-up .45s cubic-bezier(.34, 1.56, .64, 1) both; pointer-events: none; }
+.lr .bar:has(.up) { box-shadow: 0 0 16px rgba(252, 211, 77, .6); border-color: rgba(252, 211, 77, .8); }
 /* "¡Nivel N!" sube y se va (moodboard 03, como en main) */
-@keyframes sm-up { 0% { opacity: 0; transform: translate(-50%, -60%) scale(.5); } 20% { opacity: 1; transform: translate(-50%, -100%) scale(1.12); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -130%); } }
+@keyframes sm-up { 0% { opacity: 0; transform: scale(1.8); } 100% { opacity: 1; transform: none; } }
 .lr .bar .combo { position: absolute; right: -6px; top: -26px; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 22px; line-height: 1; color: #fde68a; text-shadow: 0 2px 0 #b45309, 0 0 12px rgba(252, 211, 77, .7); transform: rotate(-8deg); animation: sm-combo .4s cubic-bezier(.34, 1.56, .64, 1) both; pointer-events: none; }
 /* ×2, ×3: cada vuelta de la barra estampa el contador (se re-monta por :key) */
 @keyframes sm-combo { from { transform: rotate(-8deg) scale(2.2); opacity: 0; } to { transform: rotate(-8deg); opacity: 1; } }

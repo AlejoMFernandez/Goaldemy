@@ -61,6 +61,18 @@ const cards = computed(() => byType(tab.value)
   .filter(c => albumNo.value[c.code])
   .sort((a, b) => albumNo.value[a.code].localeCompare(albumNo.value[b.code])))
 const have = computed(() => cards.value.filter(c => c.owned).length)
+// Lo que tenés primero (equipada, después las nuevas, después el orden del álbum) y lo que
+// te falta abajo, separado. Se puede ocultar lo bloqueado (se recuerda en este celu).
+const ownedCards = computed(() => cards.value.filter(c => c.owned)
+  .sort((a, b) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0) || (isNew(b) ? 1 : 0) - (isNew(a) ? 1 : 0) || albumNo.value[a.code].localeCompare(albumNo.value[b.code])))
+const lockedCards = computed(() => cards.value.filter(c => !c.owned))
+const HIDE_KEY = 'fulvo:album_hide_locked'
+const hideLocked = ref((() => { try { return localStorage.getItem(HIDE_KEY) === '1' } catch { return false } })())
+function toggleLocked() {
+  hideLocked.value = !hideLocked.value
+  try { localStorage.setItem(HIDE_KEY, hideLocked.value ? '1' : '0') } catch {}
+  tap()
+}
 const pagePct = computed(() => cards.value.length ? Math.round(have.value / cards.value.length * 100) : 0)
 const pageTitle = computed(() => TABS.find(t => t.key === tab.value)?.page || '')
 
@@ -225,6 +237,13 @@ onMounted(() => { load(); loadShellStats().catch(() => {}) })
       <RouterLink to="/colecciones" aria-label="Ver las colecciones por rango" class="col-link" @click="tap">Colecciones<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg></RouterLink>
     </div>
 
+    <div v-if="!loading && lockedCards.length" class="mx-3.5 mt-2 flex justify-end">
+      <button type="button" class="col-hide" :aria-pressed="hideLocked" @click="toggleLocked">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 018 0v3" /><path v-if="hideLocked" d="M3 3l18 18" /></svg>
+        {{ hideLocked ? `Mostrar las ${lockedCards.length} que faltan` : 'Ocultar las que faltan' }}
+      </button>
+    </div>
+
     <!-- Piezas -->
     <section aria-label="Piezas" class="mx-3.5 mt-3 grid gap-2.5 items-start" :class="tab === 'banner' ? 'grid-cols-2' : 'grid-cols-3'">
       <template v-if="loading">
@@ -232,7 +251,13 @@ onMounted(() => { load(); loadShellStats().catch(() => {}) })
       </template>
       <p v-else-if="!cards.length" class="col-span-full py-10 text-center text-sm text-slate-400">Todavía no hay piezas en esta página.</p>
       <template v-else>
-      <button v-for="c in cards" :key="c.code" type="button" :aria-label="aria(c)" :aria-disabled="!c.owned"
+      <template v-for="(c, i) in [...ownedCards, ...(hideLocked ? [] : lockedCards)]" :key="c.code">
+      <div v-if="!c.owned && i === ownedCards.length" class="col-span-full flex items-center gap-2 mt-2 mb-0.5" aria-hidden="true">
+        <span class="h-px flex-1 bg-white/10"></span>
+        <span class="text-[11px] font-extrabold tracking-[1.2px] text-slate-400">POR CONSEGUIR · {{ lockedCards.length }}</span>
+        <span class="h-px flex-1 bg-white/10"></span>
+      </div>
+      <button type="button" :aria-label="aria(c)" :aria-disabled="!c.owned"
         class="col-card" :class="[c.owned ? 'is-owned' : 'is-locked', busy === c.code ? 'is-busy' : '', isNew(c) ? 'col-stick' : '']" :style="cardStyle(c)" @click="equip(c)">
         <span class="col-num" :class="c.owned ? 'text-slate-200/55' : 'text-slate-700'" aria-hidden="true">{{ albumNo[c.code] }}</span>
         <span class="flex items-center justify-center shrink-0" :style="{ height: tab === 'banner' ? '66px' : tab === 'title' ? '64px' : '84px' }">
@@ -250,6 +275,8 @@ onMounted(() => { load(); loadShellStats().catch(() => {}) })
         <span v-else-if="isNew(c)" class="col-tag col-new" style="background:#f43f5e;color:#fff">NUEVA</span>
         <span v-if="c.premium_only" class="col-pro" aria-hidden="true">PRO</span>
       </button>
+      </template>
+      <p v-if="!ownedCards.length && hideLocked" class="col-span-full py-6 text-center text-sm text-slate-400">Todavía no tenés piezas de este tipo.</p>
       </template>
     </section>
 
@@ -286,6 +313,8 @@ onMounted(() => { load(); loadShellStats().catch(() => {}) })
   text-align: left; display: flex; flex-direction: column; gap: 7px; overflow: hidden; min-width: 0; transition: transform 0.12s ease;
 }
 .col-card.is-owned { cursor: pointer; }
+.col-hide { min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 800; color: #cbd5e1; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); }
+.col-hide[aria-pressed="true"] { color: #a5f3fc; border-color: rgba(34, 211, 238, .45); background: rgba(34, 211, 238, .1); }
 .col-card.is-owned:active { transform: scale(0.97); }
 .col-card.is-locked { cursor: default; }
 .col-card.is-busy { opacity: 0.7; }

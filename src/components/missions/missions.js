@@ -41,6 +41,35 @@ export function themeFor(code) {
   return { iconBg: ICON_BGS[i], bar: BAR_FILLS[i] }
 }
 
+// Cómo se avanza cada misión, en una línea. Lo que viene de la base es sólo un título
+// ("Jugá 3 desafíos hoy"); acá se explica qué cuenta y dónde jugar.
+// Si se suma una misión nueva sin texto acá, se arma uno con su descripción.
+const HOW = {
+  play_3: 'Terminá 3 partidas de desafío hoy, de cualquier juego. Cuentan aunque pierdas.',
+  play_5: 'Terminá 5 partidas de desafío hoy, de cualquier juego. Cuentan aunque pierdas.',
+  win_1: 'Ganá 1 partida de desafío hoy, en el juego que quieras.',
+  win_3: 'Ganá 3 partidas de desafío hoy, en los juegos que quieras.',
+  win_5_pu: 'Ganá 5 partidas de desafío hoy. El premio es una ayuda para usar en los juegos.',
+  win_guess_2: 'Ganá 2 partidas de Adiviná el jugador hoy.',
+  win_nat_2: 'Ganá 2 partidas de Nacionalidad hoy.',
+  win_pos_2: 'Ganá 2 partidas de Posición hoy.',
+  prog_guess: 'Cada partida de Adiviná el jugador que ganes suma 1. No se reinicia.',
+  prog_nat: 'Cada partida de Nacionalidad que ganes suma 1. No se reinicia.',
+  prog_play: 'Cada partida de desafío que termines suma 1, en cualquier juego. No se reinicia.',
+}
+// Juego al que lleva la misión (si es de un juego en particular)
+const PLAY_LINK = {
+  win_guess_2: '/games/guess-player', prog_guess: '/games/guess-player',
+  win_nat_2: '/games/nationality', prog_nat: '/games/nationality',
+  win_pos_2: '/games/player-position',
+}
+function howFor(c, kind) {
+  if (HOW[c.code]) return HOW[c.code]
+  const d = String(c.description || '').trim()
+  if (!d) return ''
+  return kind === 'daily' ? d.replace(/\.?$/, '.') : d.replace(/\s*\(sube cada vez\)/i, '').replace(/\.?$/, '.') + ' No se reinicia.'
+}
+
 /** Reto diario → misión. state: 'claim' | 'done' | 'progress' */
 export function normalizeDaily(c) {
   const target = Math.max(1, Number(c.target) || 1)
@@ -53,6 +82,8 @@ export function normalizeDaily(c) {
     icon: c.icon || '🎯',
     title: c.title,
     description: c.description,
+    how: howFor(c, 'daily'),
+    playTo: PLAY_LINK[c.code] || '/play/points',
     progress: Math.min(progress, target),
     target,
     xp: Number(c.reward_xp) || 0,
@@ -75,6 +106,8 @@ export function normalizeProgressive(c) {
     icon: c.icon || '🏆',
     title: c.title,
     description: c.description,
+    how: howFor(c, 'progressive'),
+    playTo: PLAY_LINK[c.code] || '/play/points',
     tier: Number(c.tier) || 1,
     progress: Math.min(progress, target),
     target,
