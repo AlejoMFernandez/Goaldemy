@@ -361,7 +361,7 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
         <div :key="'f' + flashKey" class="lvo-flash" :class="{ on: flashKey > 0 }" aria-hidden="true"></div>
 
         <!-- ═══════════ ACTO 1 · ASCENSO DE RANGO ═══════════ -->
-        <div v-if="stage === 'rank'" ref="stageEl" class="lvo-stage" @click.self="skip">
+        <div v-if="stage === 'rank'" ref="stageEl" class="lvo-stage" :class="{ idle: rp >= 7 }" @click.self="skip">
           <div v-if="rp === 1" class="lvo-gol" aria-live="polite">
             <span class="g">¡G</span><span class="o">OOO</span><span class="g">L!</span>
           </div>
@@ -554,6 +554,22 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 .forge .rays { position: absolute; left: 50%; top: 38%; width: 170%; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; background: repeating-conic-gradient(from 0deg, var(--glow, #fcd34d) 0 7deg, transparent 7deg 20deg); -webkit-mask: radial-gradient(closest-side, #000 15%, transparent 72%); mask: radial-gradient(closest-side, #000 15%, transparent 72%); opacity: 0; pointer-events: none; animation: lvo-spin 18s linear infinite; }
 .forge .rays.holo { background: repeating-conic-gradient(from 0deg, #f0abfc 0 6deg, transparent 6deg 12deg, #a5f3fc 12deg 18deg, transparent 18deg 24deg, #fde68a 24deg 30deg, transparent 30deg 36deg); }
 @keyframes lvo-spin { to { rotate: 360deg; } }
+/* Escena terminada (botón Seguir): nada queda quieto. Los rayos siguen girando y laten,
+   el escudo flota con su brillo, y las cartas respiran con un destello que las recorre. */
+.lvo-stage.idle .forge .rays { animation: lvo-spin 9s linear infinite, lvo-raypulse 2.6s ease-in-out infinite; }
+@keyframes lvo-raypulse { 0%, 100% { filter: brightness(.85); } 50% { filter: brightness(1.45); } }
+.lvo-stage.idle #sv { animation: lvo-bob 3.4s ease-in-out infinite; }
+@keyframes lvo-bob { 0%, 100% { transform: translateY(0); filter: drop-shadow(0 0 10px var(--glow, #fcd34d)); } 50% { transform: translateY(-7px); filter: drop-shadow(0 0 22px var(--glow, #fcd34d)); } }
+.lvo-stage.idle .lvo-deal { animation: lvo-deal .45s cubic-bezier(.16, 1, .3, 1) both, lvo-cardbob 3s ease-in-out infinite; }
+.lvo-stage.idle .lvo-deal:nth-child(2) { animation-delay: 0s, .5s; }
+.lvo-stage.idle .lvo-deal:nth-child(3) { animation-delay: 0s, 1s; }
+.lvo-stage.idle .lvo-deal:nth-child(4) { animation-delay: 0s, 1.5s; }
+@keyframes lvo-cardbob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -5px; } }
+.lvo-stage.idle .lvo-btn { animation: lvo-in .4s ease both, lvo-btnglow 2.2s ease-in-out .6s infinite; }
+@keyframes lvo-btnglow { 0%, 100% { box-shadow: 0 10px 26px rgba(245, 158, 11, .35); } 50% { box-shadow: 0 10px 34px rgba(245, 158, 11, .7), 0 0 0 4px rgba(253, 230, 138, .18); } }
+@media (prefers-reduced-motion: reduce) {
+  .lvo-stage.idle .forge .rays, .lvo-stage.idle #sv, .lvo-stage.idle .lvo-deal, .lvo-stage.idle .lvo-btn { animation: none; }
+}
 .forge .wrap { position: absolute; left: 50%; top: 38%; width: min(52%, 180px); translate: -50% -50%; }
 .forge #sv { width: 100%; overflow: visible; display: block; filter: drop-shadow(0 14px 26px rgba(0, 0, 0, .55)); }
 .forge .name { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; pointer-events: none; }
