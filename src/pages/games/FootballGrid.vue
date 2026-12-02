@@ -349,43 +349,44 @@ export default {
       <button @click="initGrid" class="mt-3 rounded-full bg-white/10 border border-white/15 px-4 py-2 text-sm text-slate-200 hover:bg-white/15 transition">Reintentar</button>
     </div>
 
-    <div v-else class="relative w-full max-w-xl mx-auto self-start mt-3 space-y-3">
-      <ScoreBug ref="bug" :timed="false" :corrects="corrects" :target="9" :xp="xpEarned" />
+    <div v-else class="grid-wrap relative w-full max-w-xl lg:max-w-5xl mx-auto self-start mt-3">
+      <ScoreBug ref="bug" class="grid-bug" :timed="false" :corrects="corrects" :target="9" :xp="xpEarned" />
 
       <!-- GRID TABLE -->
       <div class="grid-table select-none">
         <div class="grid-corner"></div>
-        <div v-for="(col, ci) in gridConfig.cols" :key="'ch-'+ci" class="grid-col-header">
+        <div v-for="(col, ci) in gridConfig.cols" :key="'ch-'+ci" class="grid-col-header grid-deal" :style="{ animationDelay: (ci * 80) + 'ms' }">
           <img v-if="flagSrc(col)" :src="flagSrc(col)" alt="" class="grid-flag" />
           <span class="grid-label">{{ col.label }}</span>
         </div>
 
         <template v-for="(row, ri) in gridConfig.rows" :key="'r-'+ri">
-          <div class="grid-row-header">
+          <div class="grid-row-header grid-deal" :style="{ animationDelay: (120 + ri * 80) + 'ms' }">
             <img v-if="teamLogoForRow(ri)" :src="teamLogoForRow(ri)" alt="" class="grid-logo" />
             <span class="grid-label">{{ row.label }}</span>
           </div>
           <div v-for="(col, ci) in gridConfig.cols" :key="'c-'+ri+'-'+ci" :ref="el => setCellRef(ri, ci, el)"
                :class="[
-                 'grid-cell border rounded-lg transition-all duration-200',
-                 cells[ri][ci].player ? 'bg-emerald-500/15 border-emerald-400/30' : cells[ri][ci].failed ? 'bg-red-500/10 border-red-400/20 opacity-60' : 'border-white/10 hover:border-white/25 hover:bg-white/5 cursor-pointer',
+                 'grid-cell grid-deal',
+                 cells[ri][ci].player ? 'is-ok' : cells[ri][ci].failed ? 'is-bad' : (activeCell && activeCell.row === ri && activeCell.col === ci) ? 'is-active' : 'is-empty',
                  cells[ri][ci].inLine ? 'grid-cell-line' : '',
                  stampKey === `${ri}-${ci}` ? 'grid-cell-stamp' : '',
                ]"
-               @click="openCell(ri, ci)">
+               :style="{ animationDelay: (240 + (ri + ci) * 70) + 'ms' }"
+               role="button" tabindex="0" :aria-label="`${row.label} y ${col.label}`"
+               @click="openCell(ri, ci)" @keydown.enter.prevent="openCell(ri, ci)">
             <template v-if="cells[ri][ci].player">
+              <span class="grid-ok" aria-hidden="true">✓</span>
               <img :src="cells[ri][ci].player.image" :alt="cells[ri][ci].player.name"
                    class="grid-player-img" @error="e => e.target.style.display='none'" />
               <span class="grid-player-name">{{ surname(cells[ri][ci].player.name) }}</span>
             </template>
             <template v-else-if="cells[ri][ci].failed">
-              <span class="text-2xl text-red-400/40">✕</span>
+              <span class="grid-x" aria-hidden="true">✕</span>
             </template>
             <template v-else>
               <div class="flex flex-col items-center gap-1.5">
-                <div class="w-9 h-9 rounded-full border-2 border-dashed border-white/15 flex items-center justify-center">
-                  <span class="text-lg text-slate-500">+</span>
-                </div>
+                <span class="grid-plus" aria-hidden="true">+</span>
                 <div class="flex items-center gap-1">
                   <i v-for="d in guessesPerCell" :key="d" class="grid-dot" :class="{ off: d > cells[ri][ci].guessesLeft }"></i>
                 </div>
@@ -397,11 +398,13 @@ export default {
 
       <!-- Sheet (consigna + buscador), sube desde abajo sin tapar la grilla entera -->
       <div class="grid-sheet" :class="{ on: activeCell }">
-        <button class="grid-sheet-close" aria-label="Cerrar" @click="closeSheet">✕</button>
+        <i class="grid-sheet-handle" aria-hidden="true"></i>
+        <button v-if="activeCell" class="grid-sheet-close" aria-label="Cerrar" @click="closeSheet">✕</button>
+        <p v-if="!activeCell" class="grid-sheet-empty">Tocá una celda para completarla</p>
         <div v-if="activeCell" class="grid-sheet-q">
           <img v-if="teamLogoForRow(activeCell.row)" :src="teamLogoForRow(activeCell.row)" alt="" class="w-7 h-7 object-contain" />
           <span>{{ gridConfig.rows[activeCell.row].label }}</span>
-          <span class="text-slate-500">+</span>
+          <span class="text-slate-500">×</span>
           <img v-if="flagSrc(gridConfig.cols[activeCell.col])" :src="flagSrc(gridConfig.cols[activeCell.col])" alt="" class="w-7 h-5 object-cover rounded-sm" />
           <span>{{ gridConfig.cols[activeCell.col].label }}</span>
         </div>
@@ -489,43 +492,58 @@ export default {
   .grid-flag { width: 64px; height: 42px; }
   .grid-logo { width: 58px; height: 58px; }
 }
-.grid-cell {
-  position: relative;
-  aspect-ratio: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 0;
-  padding: 3px;
-  perspective: 500px;
+/* Moodboard 10: entrada en diagonal y celdas con estado claro */
+.grid-wrap { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 1024px) {
+  .grid-wrap { display: grid; grid-template-columns: minmax(0, 640px) minmax(0, 1fr); gap: 16px 32px; align-items: start; }
+  .grid-wrap > .grid-bug { grid-column: 1 / -1; }
 }
+.grid-deal { animation: grid-deal .5s cubic-bezier(.22, 1.2, .36, 1) both; }
+@keyframes grid-deal { from { opacity: 0; transform: translateY(14px) scale(.9) rotate(-2deg); } to { opacity: 1; transform: none; } }
+.grid-col-header, .grid-row-header { border-radius: 12px; background: rgba(255, 255, 255, .04); }
+.grid-cell {
+  position: relative; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 3px;
+  perspective: 500px; border-radius: 14px; overflow: hidden; border: 1.5px solid rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); cursor: pointer; outline: none;
+  transition: border-color .2s, background .2s;
+}
+.grid-cell.is-empty:hover, .grid-cell:focus-visible { border-color: rgba(252, 211, 77, .5); }
+.grid-cell.is-active { border-color: #fcd34d; background: rgba(252, 211, 77, .14); animation: grid-pulse 1.6s ease infinite; }
+@keyframes grid-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(252, 211, 77, .55); } 50% { box-shadow: 0 0 0 8px rgba(252, 211, 77, 0); } }
+.grid-cell.is-ok { border-color: rgba(74, 222, 128, .55); background: rgba(74, 222, 128, .14); cursor: default; }
+.grid-cell.is-bad { border-color: rgba(248, 113, 113, .4); background: rgba(248, 113, 113, .08); cursor: default; }
+.grid-plus { font-size: 30px; font-weight: 300; line-height: 1; color: rgba(255, 255, 255, .28); }
+.grid-x { font-size: 30px; font-weight: 900; color: rgba(248, 113, 113, .8); }
+.grid-ok { position: absolute; top: 5px; right: 5px; z-index: 1; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: #4ade80; color: #052e16; font-size: 11px; font-weight: 900; }
 .grid-cell-line { box-shadow: 0 0 0 3px var(--play-400, #fcd34d), 0 0 18px rgba(252, 211, 77, 0.5); }
 .grid-cell-stamp { animation: grid-stampin 0.5s cubic-bezier(.34,1.56,.64,1); }
 @keyframes grid-stampin { from { transform: rotateY(90deg) scale(.8); } to { transform: none; } }
-.grid-player-img { width: 78%; height: 78%; max-width: 88px; max-height: 88px; border-radius: 10px; object-fit: cover; }
-.grid-player-name { position: absolute; left: 2px; right: 2px; bottom: 2px; font-size: 9px; font-weight: 700; text-transform: uppercase; color: #fff; text-align: center; background: linear-gradient(transparent, rgba(0,0,0,.85)); padding: 10px 2px 3px; border-radius: 0 0 8px 8px; }
+.grid-player-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.grid-player-name { position: absolute; left: 0; right: 0; bottom: 0; font-family: var(--font-title, inherit); font-size: 12px; font-weight: 700; color: #fff; text-align: center; background: linear-gradient(transparent, rgba(0,0,0,.85)); padding: 14px 3px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 640px) { .grid-player-name { font-size: 15px; } .grid-plus, .grid-x { font-size: 38px; } }
 .grid-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--play-400, #fcd34d); display: block; }
 .grid-dot.off { background: rgba(255, 255, 255, 0.2); }
 
+/* Buscador: en el celular, hoja fija abajo (al alcance del pulgar); en escritorio, panel al costado */
 .grid-scrim { position: fixed; inset: 0; z-index: 39; background: rgba(0,0,0,.35); }
 .grid-sheet {
-  position: relative;
-  z-index: 40;
-  background: #141a38;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 16px;
-  padding: 0;
-  max-height: 0;
-  overflow: hidden;
-  opacity: 0;
-  transform: translateY(12px);
-  transition: transform 0.35s cubic-bezier(.16,1,.3,1), opacity 0.25s, max-height 0.35s cubic-bezier(.16,1,.3,1), padding 0.35s;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  background: #10173a; border-top: 1px solid rgba(252, 211, 77, .35); border-radius: 24px 24px 0 0;
+  box-shadow: 0 -20px 40px rgba(0, 0, 0, .5);
+  padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  transform: translateY(110%); transition: transform .35s cubic-bezier(.16, 1, .3, 1);
 }
-.grid-sheet.on { max-height: 220px; opacity: 1; transform: none; padding: 12px; overflow: visible; }
-/* Las sugerencias se abren hacia arriba (drop-up): la hoja no las recorta */
-.grid-sheet-close { position: absolute; right: 2px; top: 0; width: 44px; height: 44px; display: grid; place-items: center; background: none; border: 0; color: rgb(148,163,184); font-size: 16px; cursor: pointer; line-height: 1; }
-.grid-sheet-q { display: flex; gap: 8px; align-items: center; font-weight: 800; text-transform: uppercase; font-size: 14px; color: #eef1ff; margin-bottom: 8px; padding-right: 20px; }
+.grid-sheet.on { transform: none; }
+.grid-sheet-handle { display: block; width: 40px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: rgba(255, 255, 255, .25); }
+.grid-sheet-empty { display: none; }
+@media (min-width: 1024px) {
+  .grid-sheet { position: sticky; top: 16px; left: auto; right: auto; bottom: auto; z-index: 1; transform: none; border: 1px solid rgba(252, 211, 77, .3); border-radius: 20px; padding: 22px; box-shadow: none; }
+  .grid-sheet-handle { display: none; }
+  .grid-sheet-empty { display: block; margin: 0; font-size: 15px; color: #94a3b8; }
+  .grid-scrim { display: none; }
+}
+.grid-sheet-close { position: absolute; right: 6px; top: 4px; width: 44px; height: 44px; display: grid; place-items: center; background: none; border: 0; color: rgb(148,163,184); font-size: 16px; cursor: pointer; line-height: 1; }
+.grid-sheet-q { display: flex; gap: 8px; align-items: center; font-family: var(--font-title, inherit); font-weight: 700; font-size: 16px; color: #eef1ff; margin-bottom: 10px; padding-right: 40px; }
+@media (prefers-reduced-motion: reduce) { .grid-deal, .grid-cell.is-active, .grid-cell-stamp { animation: none; } .grid-sheet { transition: none; } }
 
 .grid-toast {
   position: sticky;
