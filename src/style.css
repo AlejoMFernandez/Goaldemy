@@ -451,11 +451,13 @@ option:disabled { color: #64748b; }
 .bs[class*="bnr-tier-"]:not(.pc-banner)::before { content: ""; position: absolute; inset: -7px; z-index: -1; pointer-events: none; background: inherit; background-size: cover; background-position: right top; }
 /* Kit de rango: el SVG del borde (120×124) hace de marco; el avatar va en el círculo central r=34 (56 % del lado): se achica con scale para no depender del layout. */
 /* Medallones de rango: el ícono queda del MISMO tamaño que con cualquier otro borde (87 % del
-   avatar, como los aros del vestuario) y el medallón se dibuja más grande, hacia afuera.
-   Antes el ícono se achicaba al 56 % y quedaba chiquito y descolocado en el resto de la app.
-   El círculo interior del SVG (120×124) mide 68 de diámetro: 120·.87/68 = 153,5 % y 124·.87/68 = 158,7 %. */
-.frm-kit, .frm-kit.anim-pan { background-color: transparent; background-size: 153.5% 158.7% !important; background-position: center !important; background-repeat: no-repeat; border-radius: 0 !important; padding: 0 !important; box-shadow: none !important; animation: none !important; overflow: visible !important; }
-.frm-kit > * { border-radius: 9999px !important; transform: scale(.87); overflow: hidden; }
+   avatar, como los aros del vestuario) y el medallón se dibuja más grande, hacia afuera (::before,
+   porque un fondo no puede pintarse fuera de su caja). Antes el ícono se achicaba al 56 %.
+   El círculo interior del SVG (120×124, centro 60,62) mide 68: 120·.87/68 = 153,5 % de ancho
+   (sobra 26,75 % por lado) y 124·.87/68 = 158,7 % de alto (29,35 % por lado). */
+.frm-kit, .frm-kit.anim-pan { position: relative; background-color: transparent; background-size: 0 0 !important; background-repeat: no-repeat; border-radius: 0 !important; padding: 0 !important; box-shadow: none !important; animation: none !important; overflow: visible !important; }
+.frm-kit::before { content: ""; position: absolute; left: -26.75%; right: -26.75%; top: -29.35%; bottom: -29.35%; background-image: inherit; background-size: 100% 100%; background-repeat: no-repeat; pointer-events: none; z-index: 0; }
+.frm-kit > * { position: relative; z-index: 1; border-radius: 9999px !important; transform: scale(.87); overflow: hidden; }
 .frm-kit-aficionado { background-image: url('/cosmetics/rank/border-aficionado.svg'); }
 .frm-kit-juvenil { background-image: url('/cosmetics/rank/border-juvenil.svg'); }
 .frm-kit-amateur { background-image: url('/cosmetics/rank/border-amateur.svg'); }
