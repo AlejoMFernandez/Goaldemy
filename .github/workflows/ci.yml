@@ -37,3 +37,9 @@ jobs:
       # Valida el formato de los planteles (sin red).
       - name: Validar dataGAMES.json
         run: node scripts/validate-planteles.mjs
+
+      # Seguridad (S0): sin login no se pueden leer mails, roles ni datos
+      # privados. Lee producción con la clave publicable (sólo GET/RPC de
+      # lectura y un PATCH inofensivo que debe rechazarse).
+      - name: Pruebas de seguridad sin login
+        run: npm run test:security

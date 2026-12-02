@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { getAuthUser } from './auth'
+import { getMyProfile } from './user-profiles'
 import { unlockAchievementWithToast } from './xp'
 
 /**
@@ -43,13 +44,9 @@ export async function checkChatMasterAchievement() {
   if (!userId) return
 
   try {
-    const { data, error } = await supabase
-      .from('user_profiles')
-      .select('direct_messages_sent_count')
-      .eq('id', userId)
-      .single()
-
-    if (error) return
+    // direct_messages_sent_count es privado (S0): fila propia vía get_my_profile().
+    const data = await getMyProfile()
+    if (!data) return
 
     const messageCount = data?.direct_messages_sent_count || 0
 

@@ -16,6 +16,7 @@
  */
 import { supabase } from './supabase'
 import { getAuthUser } from './auth'
+import { getMyProfile } from './user-profiles'
 import { getDailyStreak } from './cosmetics'
 import { countTodayDailyWins, getPlayableGameCount } from './game-modes'
 import { fetchFinishedChallengeSessions, getGamesForAchievements } from './achievement-triggers'
@@ -79,8 +80,8 @@ export async function getLockedAchievementProgress(codes) {
   if (want.has('chat_master')) {
     jobs.push((async () => {
       try {
-        const { data, error } = await supabase.from('user_profiles').select('direct_messages_sent_count').eq('id', userId).single()
-        if (!error) out.chat_master = { current: data?.direct_messages_sent_count || 0, target: 100 }
+        const data = await getMyProfile()
+        if (data) out.chat_master = { current: data?.direct_messages_sent_count || 0, target: 100 }
       } catch { /* noop */ }
     })())
   }

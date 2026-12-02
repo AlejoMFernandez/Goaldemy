@@ -5,6 +5,7 @@
  */
 import { supabase } from './supabase'
 import { getAuthUser } from './auth'
+import { getMyProfile } from './user-profiles'
 import { queueCosmeticOverlay, isLevelCovered, notificationsState, beginPendingCheck, endPendingCheck } from '../stores/notifications'
 import { achievementSync, preloadAchievementsSync } from './achievements'
 
@@ -98,9 +99,14 @@ export async function getCosmeticStatsBatch(userIds) {
 export async function getDailyStreak(userId) {
   if (!userId) return 0
   try {
-    const { data } = await supabase
-      .from('user_profiles').select('daily_streak, last_activity_date').eq('id', userId).maybeSingle()
-    return data ? effectiveStreak(data.daily_streak, data.last_activity_date) : 0
+    // last_activity_date es privado (S0): propio → get_my_profile(); ajeno → RPC de stats.
+    const me = getAuthUser()?.id
+    if (me && me === userId) {
+      const data = await getMyProfile()
+      return data ? effectiveStreak(data.daily_streak, data.last_activity_date) : 0
+    }
+    const stats = await getCosmeticStatsBatch([userId])
+    return stats?.[userId]?.dailyStreak || 0
   } catch { return 0 }
 }
 

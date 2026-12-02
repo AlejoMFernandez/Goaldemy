@@ -108,10 +108,13 @@ export async function usePowerup(type) {
 }
 
 export async function fetchPlans() {
-  const { data, error } = await supabase
-    .from('plans')
-    .select('*')
-    .order('sort_order')
+  // S0: los ids de proveedor (Stripe / Mercado Pago) ya no son públicos.
+  // Vista plans_public; si todavía no existe, mismas columnas desde la tabla.
+  const cols = 'slug, name, price_ars, price_usd_cents, price_ars_annual, price_usd_cents_annual, daily_challenges_per_game, daily_powerups, xp_multiplier, weekly_streak_protectors, badge, sort_order'
+  let { data, error } = await supabase.from('plans_public').select(cols).order('sort_order')
+  if (error && (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|could not find the table/i.test(error.message || ''))) {
+    ({ data, error } = await supabase.from('plans').select(cols).order('sort_order'))
+  }
   if (error) {
     console.warn('[premium] fetchPlans failed', error)
     return []
