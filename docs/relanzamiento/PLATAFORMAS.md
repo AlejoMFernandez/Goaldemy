@@ -23,7 +23,7 @@ Estado de los cimientos para publicar FULVO como **app de Android/iOS**, **app d
 - **Escritorio (Chrome / Edge)**: ícono de "Instalar" en la barra de direcciones → queda como app con ventana propia, en el menú inicio / Launchpad.
 - **Android (Chrome)**: menú ⋮ → "Instalar app".
 - **iOS (Safari)**: Compartir → "Agregar a inicio".
-- El service worker se actualiza solo (`autoUpdate`). Supabase, `/fotmob/` e `images.fotmob.com` **nunca** se cachean; banderas y fuentes sí.
+- El service worker se actualiza solo (`autoUpdate`). Supabase, `/api/*` (proxy de FotMob) e `images.fotmob.com` **nunca** se cachean; banderas y fuentes sí.
 - Más adelante, si hace falta app de escritorio "real" (tiendas de Windows/Mac), se puede envolver con **Tauri** usando el mismo `dist/`.
 
 ## Android
@@ -54,7 +54,7 @@ Ya no hace falta una Mac: el proyecto `ios/` está en el repo y el workflow `mob
 1. **Pagos (IAP)** — Apple y Google exigen su sistema de compras para contenido digital (PRO, cosméticos, pase). Hoy `src/services/checkout.js` usa MercadoPago/Stripe vía la edge function `create-checkout`: **no se puede mostrar en la app nativa**. Opción recomendada: **RevenueCat** (`@revenuecat/purchases-capacitor`) + webhook a Supabase para otorgar el plan; en web se sigue con MercadoPago/Stripe. Mientras tanto, ocultar el checkout cuando `isNative()`.
 2. ~~**Login con Google en nativo**~~ ✅ resuelto con login nativo (ID token, sin deep links), y los links de emails apuntan a la web pública. Ver TIENDAS.md.
 3. ~~**Sign in with Apple**~~ ✅ (iOS y web; en iOS Google sólo aparece si Apple está configurado).
-4. **Proxy de FotMob** — `src/services/fotmob.js` usa `PROXY_BASE = '/fotmob'` (relativo). En nativo eso apunta a `https://localhost/fotmob` y **se rompe**. Solución: usar URL absoluta (`https://fulvo.com.ar/fotmob`) cuando `isNative()`, o mejor mover esas llamadas a una edge function de Supabase.
+4. **Proxy de FotMob** — resuelto en S1 (`docs/seguridad/S1-web.md`): `src/services/fotmob.js` pide a `/api/fotmob` (Vercel Function con lista blanca) y en nativo usa la URL absoluta `https://fulvo.com.ar/api/fotmob` (`publicOrigin()`), con CORS abierto porque son datos públicos sin credenciales.
 5. **Eliminar cuenta desde la app** — Apple y Google lo exigen (botón en el perfil + borrado real de datos en Supabase, y una URL web para Google Play).
 6. **Moderación del chat / mensajes directos** — para contenido generado por usuarios las tiendas piden: reportar, bloquear usuarios y filtro de contenido.
 7. **Propiedad intelectual de imágenes** — fotos de jugadores y escudos vienen de FotMob; nombres/escudos de clubes pueden tener marca registrada. Riesgo de rechazo en review: evaluar licencias, siluetas o avatares propios.
