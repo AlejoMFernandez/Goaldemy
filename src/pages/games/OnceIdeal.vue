@@ -10,7 +10,7 @@ import { countryNameEs } from '../../services/countries'
 import { awardXpBatch } from '../../services/game-xp'
 import { captureLevelSnapshot } from '../../services/xp'
 import { isChallengeAvailable, startChallengeSession, completeChallengeSession } from '../../services/game-modes'
-import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata } from '../../services/games'
 import * as fx from '../../services/game-fx'
 import { createDailyRng } from '../../services/seeded-random'
@@ -421,11 +421,7 @@ export default {
         })
       } catch (e) { console.error('[OnceIdeal finish]', e) }
 
-      setTimeout(() => {
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
-      }, this.won ? 1400 : 600)
+      openSummary(this)
 
       import('../../services/game-modes').then(mod => mod.checkAndUnlockDailyWins('once-ideal')).catch(() => {})
     },

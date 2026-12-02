@@ -6,7 +6,7 @@ import { initScoring } from '../../services/scoring'
 import { getUserLevel, captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
-import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata, gameSummaryBlurb } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
@@ -213,7 +213,7 @@ export default {
             const lv = this.levelAfter; this.afterReveal(() => celebrateGameLevelUp(lv, 500), 600)
           }
         } catch {}
-          this.afterReveal(() => { this.progressShown = this.beforePercent; this.showSummary = true; requestAnimationFrame(()=> setTimeout(()=>{ this.progressShown = this.afterPercent }, 40)) }, 700)
+          this.afterReveal(() => openSummary(this))
           this.locked = true
       } else if (this.mode === 'free') {
         this.afterReveal(() => { this.setup() }, 1400)

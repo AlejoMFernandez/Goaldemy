@@ -3,7 +3,7 @@ import GameShell from '../../components/game/GameShell.vue';
 import { initState, loadPlayers, nextRound, pickAnswer, optionClass } from '../../services/player-position';
 import { getBroadPosition } from '../../services/game-common';
 import { initScoring } from '../../services/scoring'
-import { celebrateCorrect, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
@@ -188,9 +188,7 @@ export default {
         this.lifetimeMaxStreak = Math.max(await fetchLifetimeMaxStreak('player-position') || 0, this.maxStreak || 0)
         
         // Show summary
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+        openSummary(this, { immediate: true })
         
         import('../../services/game-modes').then(mod => mod.checkAndUnlockDailyWins('player-position')).catch(()=>{})
       } catch (e) {

@@ -6,7 +6,7 @@ import { isChallengeAvailable, startChallengeSession, completeChallengeSession, 
 import { getUserLevel, captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
-import { celebrateCorrect, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 
 import { getGameMetadata } from '../../services/games'
 
@@ -246,11 +246,7 @@ export default {
         })
       } catch {}
       
-      this.progressShown = this.beforePercent
-      this.showSummary = true
-      
-      // Trigger animation to after percent
-      requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+      openSummary(this, { immediate: true })
       
       // Fetch lifetime max streak
       fetchLifetimeMaxStreak('guess-player').then(v => this.lifetimeMaxStreak = Math.max(v || 0, this.maxStreak || 0)).catch(()=>{})

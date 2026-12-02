@@ -4,7 +4,7 @@ import { getAllPlayersAsync } from '../../services/players'
 import { initScoring, onCorrect, onIncorrect } from '../../services/scoring'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
-import { celebrateCorrect } from '../../services/game-celebrations'
+import { celebrateCorrect, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata } from '../../services/games'
 import { getAuthUser } from '../../services/auth'
 import { setPendingGuestClaim } from '../../services/guest-play'
@@ -289,9 +289,7 @@ export default {
         })
 
         this.lifetimeMaxStreak = Math.max(await fetchLifetimeMaxStreak('stat-challenge') || 0, this.maxStreak || 0)
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+        openSummary(this, { immediate: true })
 
         import('../../services/game-modes').then(mod => mod.checkAndUnlockDailyWins('stat-challenge')).catch(() => {})
       } catch (e) {

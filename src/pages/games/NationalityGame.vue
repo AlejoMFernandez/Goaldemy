@@ -7,7 +7,7 @@ import { getUserLevel, captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
 import { gameSummaryBlurb, getGameMetadata } from '../../services/games'
-import { celebrateCorrect, celebrateGameLevelUp, GAME_TYPES } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateGameLevelUp, GAME_TYPES, openSummary } from '../../services/game-celebrations'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
 import ScoreBug from '../../components/game/ScoreBug.vue'
@@ -189,9 +189,7 @@ export default {
       } catch {}
       
       // Show summary
-      this.progressShown = this.beforePercent
-      this.showSummary = true
-      requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+      openSummary(this, { immediate: true })
       
       // Fetch lifetime streak
       fetchLifetimeMaxStreak('nationality').then(v => this.lifetimeMaxStreak = Math.max(v || 0, this.maxStreak || 0)).catch(()=>{})

@@ -9,7 +9,7 @@ import { getGameMetadata, gameSummaryBlurb } from '../../services/games'
 import { isChallengeAvailable, startChallengeSession, completeChallengeSession, fetchLifetimeMaxStreak } from '../../services/game-modes'
 import { captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
-import { celebrateCorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { playCorrectSound, playIncorrectSound } from '../../services/sounds'
 import * as fx from '../../services/game-fx'
 
@@ -311,9 +311,7 @@ export default {
           xpView: { levelBefore: this.levelBefore, xpBeforeTotal: this.xpBeforeTotal, levelAfter: this.levelAfter, xpAfterTotal: this.xpAfterTotal, beforePercent: this.beforePercent, afterPercent: this.afterPercent, xpToNextAfter: this.xpToNextAfter, xpEarned: this.xpEarned }
         })
         this.lifetimeMaxStreak = Math.max(await fetchLifetimeMaxStreak('connections') || 0, 0)
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+        openSummary(this)
         import('../../services/game-modes').then(mod => mod.checkAndUnlockDailyWins('connections')).catch(() => {})
       } catch (e) { console.error('[Connections finish]', e) }
     },

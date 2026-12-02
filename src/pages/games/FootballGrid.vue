@@ -10,7 +10,7 @@ import { captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
 import { getAuthUser } from '../../services/auth'
 import { setPendingGuestClaim } from '../../services/guest-play'
-import { celebrateCorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { playCorrectSound, playIncorrectSound } from '../../services/sounds'
 import { createDailyRng } from '../../services/seeded-random'
 import { getGameMetadata } from '../../services/games'
@@ -301,11 +301,7 @@ export default {
         }
       } catch {}
 
-      setTimeout(() => {
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
-      }, 1500)
+      openSummary(this)
 
       try { const mod = await import('../../services/game-modes'); await mod.checkAndUnlockDailyWins('football-grid') } catch {}
     },

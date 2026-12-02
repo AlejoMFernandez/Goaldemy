@@ -44,34 +44,48 @@ async function catalogByCode() {
  * Cosméticos equipados de un usuario, resueltos a estilo/texto.
  * Resiliente: si el schema de cosméticos no existe todavía, devuelve defaults.
  */
+// Mismo usuario pedido varias veces a la vez (AppNavBar, FriendsDock, perfil… ~9 al
+// abrir): se comparte el pedido en vuelo y se recuerda 4 s. equip/unequip lo borran.
+const _eqCache = new Map()   // userId → { at, promise }
+export function invalidateEquippedCosmetics(userId) { if (userId) _eqCache.delete(userId); else _eqCache.clear() }
 export async function getEquippedCosmetics(userId) {
+  if (!userId) return _getEquippedCosmeticsFresh(userId)
+  const hit = _eqCache.get(userId)
+  if (hit && Date.now() - hit.at < 4_000) return hit.promise
+  const promise = _getEquippedCosmeticsFresh(userId)
+  _eqCache.set(userId, { at: Date.now(), promise })
+  promise.catch(() => _eqCache.delete(userId))
+  return promise
+}
+async function _getEquippedCosmeticsFresh(userId) {
   const out = { frameKey: 'none', titleText: '', titleRarity: 'common', iconGlyph: '', bannerKey: 'default', iconBg: 'emerald', framePremium: false, titlePremium: false, bannerPremium: false, dailyStreak: 0, frameLevel: null }
   if (!userId) return out
   let byCode = {}
   try {
     byCode = await catalogByCode()
   } catch { return out }
-  // Fase 4: bordes + títulos
+  // Bordes, títulos, íconos y banners en UN pedido (antes eran dos por usuario).
+  let p = null
   try {
-    const { data: p } = await supabase
-      .from('user_profiles').select('equipped_frame, equipped_title').eq('id', userId).maybeSingle()
-    if (p) {
-      const fr = byCode[p.equipped_frame]; const ti = byCode[p.equipped_title]
-      if (fr) { out.frameKey = fr.style_key || 'none'; out.framePremium = !!fr.premium_only }
-      if (ti) { out.titleText = ti.name || ''; out.titleRarity = ti.rarity || 'common'; out.titlePremium = !!ti.premium_only }
-    }
-  } catch { /* sin columnas de fase 4 */ }
-  // Fase 4b: íconos + banners (query aparte por si las columnas no existen)
-  try {
-    const { data: p2 } = await supabase
-      .from('user_profiles').select('equipped_icon, equipped_banner, equipped_icon_bg').eq('id', userId).maybeSingle()
-    if (p2) {
-      const ic = byCode[p2.equipped_icon]; const ba = byCode[p2.equipped_banner]
-      if (ic) out.iconGlyph = ic.style_key || ''
-      if (ba) { out.bannerKey = ba.style_key || 'default'; out.bannerPremium = !!ba.premium_only }
-      if (p2.equipped_icon_bg) out.iconBg = p2.equipped_icon_bg
-    }
-  } catch { /* sin columnas de fase 4b/4d */ }
+    const r = await supabase.from('user_profiles')
+      .select('equipped_frame, equipped_title, equipped_icon, equipped_banner, equipped_icon_bg').eq('id', userId).maybeSingle()
+    if (r.error) throw r.error
+    p = r.data
+  } catch {
+    try {
+      const r = await supabase.from('user_profiles').select('equipped_frame, equipped_title').eq('id', userId).maybeSingle()
+      p = r.data
+    } catch { /* sin columnas de fase 4 */ }
+  }
+  if (p) {
+    const fr = byCode[p.equipped_frame]; const ti = byCode[p.equipped_title]
+    if (fr) { out.frameKey = fr.style_key || 'none'; out.framePremium = !!fr.premium_only }
+    if (ti) { out.titleText = ti.name || ''; out.titleRarity = ti.rarity || 'common'; out.titlePremium = !!ti.premium_only }
+    const ic = byCode[p.equipped_icon]; const ba = byCode[p.equipped_banner]
+    if (ic) out.iconGlyph = ic.style_key || ''
+    if (ba) { out.bannerKey = ba.style_key || 'default'; out.bannerPremium = !!ba.premium_only }
+    if (p.equipped_icon_bg) out.iconBg = p.equipped_icon_bg
+  }
   // Racha diaria actual (solo la usa el borde "Racha encendida")
   // Chapitas reales de los bordes vivos: nivel (Placa de nivel) y racha (Racha encendida)
   if (out.frameKey === 'level_plate' || out.frameKey === 'streak') {
@@ -179,6 +193,7 @@ export function streakPercent(days) {
 /** Equipa un cosmético (o desequipa el título pasando ''). */
 export async function equipCosmetic(code) {
   const { data, error } = await supabase.rpc('equip_cosmetic', { p_code: code })
+  invalidateEquippedCosmetics()
   if (error) return { ok: false, error: error.message }
   return data || { ok: false }
 }
@@ -389,6 +404,7 @@ export function iconThemeBg(styleKey) {
 /** Guarda el color de fondo del ícono del usuario. */
 export async function setIconBg(color) {
   const { data, error } = await supabase.rpc('set_icon_bg', { p_color: color })
+  invalidateEquippedCosmetics()
   if (error) return { ok: false, error: error.message }
   return data || { ok: false }
 }

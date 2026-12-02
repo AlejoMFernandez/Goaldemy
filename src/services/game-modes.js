@@ -46,7 +46,19 @@ const _gameIdCache = new Map()
 /**
  * Obtiene el UUID de un juego a partir de su slug (con cache)
  */
+// Todos los juegos de una (slug → id): antes era un pedido por juego (~17 al abrir).
+let _allGamesInflight = null
+function loadAllGameIds() {
+  if (!_allGamesInflight) {
+    _allGamesInflight = supabase.from('games').select('id, slug')
+      .then(({ data }) => { (data || []).forEach(g => { if (g?.slug && g?.id) _gameIdCache.set(g.slug, g.id) }) })
+      .catch(() => {})
+  }
+  return _allGamesInflight
+}
 async function getGameId(slug) {
+  if (_gameIdCache.has(slug)) return _gameIdCache.get(slug)
+  await loadAllGameIds()
   if (_gameIdCache.has(slug)) return _gameIdCache.get(slug)
   const g = await fetchGameBySlug(slug)
   const id = g?.id || null
@@ -218,19 +230,19 @@ export async function isChallengeAvailable(slug) {
   const gameId = await getGameId(slug)
   // If the game is not registered in DB yet, allow playing (no persisted session)
   if (!gameId) return { available: true, reason: null, result: null }
-  const { data, error } = await supabase
-    .from('game_sessions')
-    .select('id, started_at, ended_at, metadata, score_final')
-    .eq('user_id', userId)
-    .eq('game_id', gameId)
-    .gte('started_at', todayStartIso())
+  const { data, error } = await todaySessionsOf(userId, gameId)
   if (error) return { available: false, reason: 'Error verificando disponibilidad' }
   // Cuenta TODA sesión empezada hoy (terminada o no): si no, se podía ver el
   // desafío, salir y reintentar con las respuestas sabidas.
   const todaySessions = (data || []).filter(r => (r?.metadata || {})?.mode === 'challenge')
   const dailyLimit = await getDailyChallengeLimit(gameId) // 1 + intentos extra de hoy (premium.js)
-  const already = todaySessions.length >= dailyLimit
   const last = pickReviewSession(todaySessions)
+  // Sin reloj y en pausa: se puede seguir jugando esa misma partida.
+  const openUntimed = todaySessions.find(r => resumable(slug, r))
+  if (openUntimed) {
+    return { available: true, reason: null, result: null, remaining: Math.max(1, dailyLimit - todaySessions.length + 1), ficha: null, abandoned: false, paused: true }
+  }
+  const already = todaySessions.length >= dailyLimit
   const abandoned = !!(last && !last.ended_at)
   let result = abandoned ? 'loss' : (last?.metadata?.result || null)
   // Robust fallback: infer result if missing, so UI can always show ✓/✕
@@ -292,13 +304,56 @@ export function matchFicha(slug, m = {}, scoreFinal = 0, result = null) {
 // Start a challenge session and return session id.
 // `extra` se mezcla en la metadata inicial: los juegos pasan { difficulty } para que
 // los logros que dependen de "en Difícil" (achievement-rules.js) lo lean de la sesión.
+// Sesiones de HOY de todos los juegos en un solo pedido (la jornada pregunta por los
+// 14 juegos a la vez: eran 14 pedidos). Se comparte 3 s; empezar o cerrar una
+// partida lo borra.
+let _todayAll = null   // { at, userId, promise }
+export function invalidateTodaySessions() { _todayAll = null }
+function todaySessionsOf(userId, gameId) {
+  if (!_todayAll || _todayAll.userId !== userId || Date.now() - _todayAll.at > 3_000) {
+    const promise = supabase.from('game_sessions')
+      .select('id, game_id, started_at, ended_at, metadata, score_final')
+      .eq('user_id', userId)
+      .gte('started_at', todayStartIso())
+    _todayAll = { at: Date.now(), userId, promise: Promise.resolve(promise) }
+  }
+  return _todayAll.promise.then(({ data, error }) => ({ data: (data || []).filter(r => r.game_id === gameId), error }))
+}
+
+// Juegos SIN reloj (game_xp_rules.clock = false): si salís antes de terminar, la
+// partida queda en pausa y al volver seguís la misma (mismo desafío del día, mismo
+// intento). Antes, abrir la Grilla y cerrarla contaba como partido perdido.
+// Hasta 6 h: después el servidor ya no deja cerrar una partida tan vieja.
+export const UNTIMED_GAMES = new Set(['age-order', 'connections', 'football-grid', 'football-wordle',
+  'height-order', 'higher-or-lower', 'once-ideal', 'value-order', 'who-is'])
+const RESUME_WINDOW_MS = 6 * 60 * 60 * 1000
+function resumable(slug, row) {
+  if (!row || row.ended_at || !UNTIMED_GAMES.has(String(slug || '').toLowerCase())) return false
+  const t = Date.parse(row.started_at || '')
+  return Number.isFinite(t) && Date.now() - t < RESUME_WINDOW_MS
+}
+
 export async function startChallengeSession(slug, seconds, extra = {}) {
+  invalidateTodaySessions()
   import('../stores/notifications').then(m => m.setSuppressOverlays(true)).catch(() => {})
+  import('./game-celebrations').then(m => m.resetGameEnd()).catch(() => {})
   const { id: userId } = getAuthUser() || {}
   const gameId = await getGameId(slug)
   // Invitado o juego sin registrar en DB: sesión no persistida (sessionId null,
   // completeChallengeSession ya sabe no-opear con eso).
   if (!userId || !gameId) return null
+  // Juego sin reloj con una partida empezada hoy y sin terminar: se retoma esa.
+  if (UNTIMED_GAMES.has(String(slug || '').toLowerCase())) {
+    try {
+      const { data: open } = await supabase.from('game_sessions')
+        .select('id, started_at, ended_at, metadata')
+        .eq('user_id', userId).eq('game_id', gameId).is('ended_at', null)
+        .gte('started_at', todayStartIso())
+        .order('started_at', { ascending: false }).limit(1)
+      const row = (open || []).find(r => (r?.metadata || {}).mode === 'challenge')
+      if (resumable(slug, row)) return row.id
+    } catch (_) {}
+  }
   const metadata = { mode: 'challenge', seconds: seconds, ...(extra || {}) }
   const { data, error } = await supabase
     .from('game_sessions')
@@ -323,6 +378,7 @@ const _completedSessions = new Set()
  */
 export async function completeChallengeSession(sessionId, score, xp, metadataPatch) {
   if (!sessionId) return
+  invalidateTodaySessions()
   if (_completedSessions.has(sessionId)) return saveSessionMeta(sessionId, metadataPatch)
   _completedSessions.add(sessionId)
   // Merge metadata to preserve mode/seconds and add result/maxStreak, etc.

@@ -83,8 +83,45 @@ export function checkVictory(gameType, stats = {}) {
  * cuando su escena está en pantalla, nunca todos juntos al terminar). Las
  * funciones quedan como no-op porque las llaman todos los juegos.
  */
-export function celebrateGameWin() {}
-export function announceGameLoss() {}
+// ── Del final de la partida al resumen: el MISMO tiempo en todos los juegos ──
+// Cada juego llama a celebrateGameWin / announceGameLoss cuando termina (después de
+// su propia revelación). El resumen sale END_TO_SUMMARY_MS después de eso, o apenas
+// llega lo de la red si tardó más. Antes cada juego tenía su número (0, 0,6 s,
+// 1,2 s, 1,5 s, 2 s, 3 s) más lo que tardara la red.
+export const END_TO_SUMMARY_MS = 1400
+let endAt = 0
+let waiters = []
+function markEnd() {
+  endAt = Date.now()
+  const w = waiters; waiters = []
+  w.forEach(fn => { try { fn() } catch {} })
+}
+/** Lo llama startChallengeSession: una partida nueva todavía no terminó. */
+export function resetGameEnd() { endAt = 0; waiters = [] }
+
+/**
+ * Abre el resumen de la partida en el momento parejo. `vm` es el componente del juego
+ * (usa progressShown / beforePercent / afterPercent / showSummary como todos).
+ */
+export function openSummary(vm, { immediate = false } = {}) {
+  const show = () => {
+    vm.progressShown = vm.beforePercent
+    vm.showSummary = true
+    requestAnimationFrame(() => setTimeout(() => { vm.progressShown = vm.afterPercent }, 40))
+  }
+  // Contrarreloj: el cartel de fin de tiempo ya hizo de pausa; el resumen sale al toque.
+  if (immediate) return show()
+  const schedule = () => setTimeout(show, Math.max(0, endAt + END_TO_SUMMARY_MS - Date.now()))
+  if (endAt) return schedule()
+  // Todavía no terminó la revelación: se espera el final (con tope por las dudas).
+  let done = false
+  const go = () => { if (done) return; done = true; schedule() }
+  waiters.push(go)
+  setTimeout(() => { if (!done) { done = true; show() } }, 6000)
+}
+
+export function celebrateGameWin() { markEnd() }
+export function announceGameLoss() { markEnd() }
 export function celebrateGameLevelUp() {}
 
 /**
