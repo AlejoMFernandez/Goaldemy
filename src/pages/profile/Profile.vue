@@ -364,13 +364,13 @@ export default {
       <span class="pf-lvl">NV {{ level }}</span>
       <span class="relative flex-1 h-[18px] rounded-full bg-white/[0.08] border border-white/10 overflow-hidden block" role="progressbar" :aria-valuenow="levelPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`Progreso al nivel ${nextLevel || level}`">
         <span class="pf-xpfill block h-full" :style="{ width: (levelLoading ? 0 : levelPct) + '%' }"></span>
-        <span class="absolute inset-0 grid place-items-center font-bug font-extrabold text-[13px] [text-shadow:0_1px_2px_#000]">{{ levelXpText }}</span>
+        <span class="absolute inset-0 grid place-items-center pt-px font-bug font-extrabold text-[13px] leading-none [text-shadow:0_1px_2px_#000]">{{ levelXpText }}</span>
       </span>
       <span v-if="nextLevel" class="font-bug font-extrabold text-base text-slate-500">{{ nextLevel }}</span>
     </section>
 
     <!-- Medallas: Logros · Rango · Racha (el rango lleva a El camino) -->
-    <section aria-label="Tus números" class="relative mt-4 h-[172px] flex justify-center items-start gap-[23px]">
+    <section aria-label="Tus números" class="relative mt-4 h-[188px] flex justify-center items-start gap-[23px]">
       <component :is="medals[0].to ? 'button' : 'div'" type="button" class="pf-medal mt-[22px]" @click="go(medals[0].to)" :aria-label="`Logros: ${medals[0].value}`">
         <span class="pf-disc w-20 h-20" style="background: radial-gradient(circle at 50% 35%, #c084fc, #7e22ce); box-shadow: 0 8px 24px rgba(168,85,247,0.35)"><span class="pf-big">{{ medals[0].big }}</span></span>
         <span class="text-[11px] text-slate-400">{{ medals[0].label }}</span>
@@ -391,7 +391,7 @@ export default {
     </section>
 
     <!-- Las 4 tarjetas, pegadas al bloque del rango -->
-    <div class="flex flex-col gap-3 -mt-1">
+    <div class="flex flex-col gap-3 mt-1">
       <!-- 1 · Sobre -->
       <section :aria-label="`Sobre ${displayName}`" class="pf-card mx-3.5 flex flex-col gap-2.5">
         <div class="flex items-center gap-2 flex-wrap">
