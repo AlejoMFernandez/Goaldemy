@@ -4,7 +4,7 @@ import { getAllPlayers, getAllPlayersAsync } from '../../services/players'
 import { initScoring, onCorrect, onIncorrect } from '../../services/scoring'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
-import { celebrateCorrect, celebrateIncorrect, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateIncorrect, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata, gameSummaryBlurb } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
@@ -262,9 +262,7 @@ export default {
         })
         
         this.lifetimeMaxStreak = Math.max(await fetchLifetimeMaxStreak('shirt-number') || 0, this.maxStreak || 0)
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+        openSummary(this, { immediate: true })
         
         import('../../services/game-modes').then(mod => mod.checkAndUnlockDailyWins('shirt-number')).catch(()=>{})
       } catch (e) {

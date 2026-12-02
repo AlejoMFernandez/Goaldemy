@@ -6,7 +6,6 @@
  * · Resumen de la jornada: jugados/total, ganados, perdidos y los que quedan.
  * · Premios de hoy: los logros por victorias del día (3, 5, 10 y todos), con
  *   su estado (cobrado / el próximo / faltan N).
- * · Filtro por tipo (Todos · Contrarreloj · Ordenar · Pensar).
  * · "Te quedan N" (más los bloqueados al final) y "Jugados hoy" con ✓ / ✕.
  * Los datos salen de useJornada (mismos services que el Inicio).
  */
@@ -109,14 +108,6 @@ const prizes = computed(() => {
         </div>
       </div>
     </section>
-
-    <!-- Filtro por tipo -->
-    <div role="tablist" aria-label="Filtrar por tipo de juego" class="jg-filters no-scrollbar">
-      <button
-        v-for="f in filters" :key="f.key" type="button" role="tab"
-        :aria-selected="filter === f.key" :class="{ on: filter === f.key }" @click="pick(f.key)"
-      >{{ f.label }}<span class="c">{{ f.count }}</span></button>
-    </div>
 
     <!-- Esqueleto -->
     <div v-if="state.loading" class="jg-grid" aria-busy="true" aria-label="Preparando la jornada">

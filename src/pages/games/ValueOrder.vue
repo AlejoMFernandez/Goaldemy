@@ -6,7 +6,7 @@ import { initScoring } from '../../services/scoring'
 import { getUserLevel, captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
-import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata, gameSummaryBlurb } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
@@ -247,7 +247,7 @@ export default {
           }
         } catch {}
         // Show colors for a moment, then popup; allow closing to review board
-        this.afterReveal(() => { this.progressShown = this.beforePercent; this.showSummary = true; requestAnimationFrame(()=> setTimeout(()=>{ this.progressShown = this.afterPercent }, 40)) }, 700)
+        this.afterReveal(() => openSummary(this))
     this.locked = true
       } else if (this.mode === 'free') {
         // In free mode, auto-reset after a short pause so the user can keep playing

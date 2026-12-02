@@ -13,7 +13,7 @@ import { setPendingGuestClaim } from '../../services/guest-play'
 import { createDailyRng } from '../../services/seeded-random'
 import { isChallengeAvailable, startChallengeSession, completeChallengeSession } from '../../services/game-modes'
 import { gameSummaryBlurb } from '../../services/games'
-import { celebrateCorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
@@ -181,11 +181,7 @@ export default {
         }
       } catch {}
       const delayMs = Math.max(0, minReveal - (Date.now() - t0))
-      setTimeout(() => {
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
-      }, delayMs)
+      openSummary(this)
       try {
         await completeChallengeSession(this.sessionId, this.score, this.xpEarned, {
           xpView: {

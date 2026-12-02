@@ -8,7 +8,7 @@ import { awardXpBatch } from '../../services/game-xp'
 import { getAuthUser } from '../../services/auth'
 import { setPendingGuestClaim } from '../../services/guest-play'
 import { createDailyRng } from '../../services/seeded-random'
-import { celebrateCorrect, celebrateIncorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateCorrect, celebrateIncorrect, celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { playTickSound } from '../../services/sounds'
 import { getGameMetadata } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
@@ -400,9 +400,7 @@ export default {
         })
 
         this.lifetimeMaxStreak = Math.max(await fetchLifetimeMaxStreak('higher-or-lower') || 0, this.maxStreak || 0)
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
+        openSummary(this)
 
         import('../../services/game-modes').then(mod => mod.checkAndUnlockDailyWins('higher-or-lower')).catch(() => {})
       } catch (e) {

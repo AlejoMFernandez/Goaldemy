@@ -6,7 +6,7 @@ import { captureLevelSnapshot } from '../../services/xp'
 import { awardXpBatch } from '../../services/game-xp'
 import { createDailyRng } from '../../services/seeded-random'
 import { isChallengeAvailable, startChallengeSession, completeChallengeSession } from '../../services/game-modes'
-import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp } from '../../services/game-celebrations'
+import { celebrateGameWin, announceGameLoss, celebrateGameLevelUp, openSummary } from '../../services/game-celebrations'
 import { getGameMetadata } from '../../services/games'
 import { GAME_SCORING } from '../../services/scoring'
 import { colorsForTeam } from '../../services/team-colors'
@@ -299,11 +299,7 @@ export default {
       } catch {}
       // El resumen sale cuando se vio la revelación (y no más tarde que eso + la red)
       const delayMs = Math.max(0, ROW_REVEAL_MS + (result === 'win' ? 1300 : 1000) - (Date.now() - t0))
-      setTimeout(() => {
-        this.progressShown = this.beforePercent
-        this.showSummary = true
-        requestAnimationFrame(() => setTimeout(() => { this.progressShown = this.afterPercent }, 40))
-      }, delayMs)
+      openSummary(this)
       import('../../services/game-modes').then(async (mod) => {
         try { this.lifetimeMaxStreak = await mod.fetchLifetimeMaxStreak('football-wordle') || 0 } catch {}
         try { await mod.checkAndUnlockDailyWins('football-wordle') } catch {}
