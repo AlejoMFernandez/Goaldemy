@@ -1,6 +1,10 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
+// Error con mensaje apto para el usuario. Cualquier otro error (MP, Stripe,
+// base) se loguea y al cliente le llega un mensaje genérico (S2).
+class UserError extends Error {}
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -101,7 +105,8 @@ serve(async (req) => {
     })
   } catch (e) {
     console.error('create-checkout error:', e)
-    return new Response(JSON.stringify({ error: e.message || 'Error interno' }), {
+    const msg = e instanceof UserError ? e.message : 'No pudimos iniciar el pago. Probá de nuevo en un rato.'
+    return new Response(JSON.stringify({ error: msg }), {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
@@ -110,7 +115,7 @@ serve(async (req) => {
 async function createMercadoPagoCheckout(plan: any, user: any, frontendUrl: string, payerEmail: string, annual = false) {
   const accessToken = Deno.env.get('MERCADOPAGO_ACCESS_TOKEN')
   if (!accessToken) throw new Error('MERCADOPAGO_ACCESS_TOKEN no configurado')
-  if (annual && !plan.price_ars_annual) throw new Error('El plan anual todavía no está disponible')
+  if (annual && !plan.price_ars_annual) throw new UserError('El plan anual todavía no está disponible')
 
   const body = {
     reason: `Fulvo ${plan.name}${annual ? ' anual' : ''}`,

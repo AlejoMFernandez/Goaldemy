@@ -18,12 +18,26 @@
 //  • app_user_id = id del usuario de Supabase (la app hace Purchases.configure
 //    con appUserID = user.id). Ids anónimos de RevenueCat se ignoran.
 //
+//  Seguridad (S2, 2026-12-01 — docs/seguridad/S2-pagos.md):
+//  • Secreto obligatorio (comparación en tiempo constante, _shared/signatures.ts).
+//  • Ventana de tiempo: event_timestamp_ms con más de REVENUECAT_MAX_EVENT_AGE_HOURS
+//    (72 h por defecto) se registra como 'ignored' y no acredita; del futuro → 400.
+//  • El usuario sale de app_user_id (UUID). Los alias sólo se usan si
+//    app_user_id no es un UUID y hay UN solo alias UUID (nunca se elige "el primero").
+//  • Con REVENUECAT_SECRET_API_KEY, antes de acreditar o activar se confirma en la
+//    API de RevenueCat que ese usuario tiene esa compra (el cuerpo no alcanza si
+//    el secreto del webhook se filtra). REVENUECAT_REQUIRE_API_VERIFY=true lo
+//    vuelve obligatorio.
+//  • Sandbox deshabilitado por defecto (REVENUECAT_ALLOW_SANDBOX=true para testers):
+//    una compra de TestFlight / tester de Play es gratis y acreditaría de verdad.
+//
 //  Requiere supabase/pendientes/2026-11-28-monetizacion.sql.
 //  Deploy: supabase functions deploy revenuecat-webhook --no-verify-jwt
 //          supabase secrets set REVENUECAT_WEBHOOK_AUTH="Bearer <secreto-largo>"
 
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { verifySharedSecret, checkEventAge, isUuid } from '../_shared/signatures.ts'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -40,14 +54,6 @@ function admin(): SupabaseClient {
   return _admin
 }
 
-function timingSafeEqual(a: string, b: string): boolean {
-  const enc = new TextEncoder()
-  const ab = enc.encode(a), bb = enc.encode(b)
-  let diff = ab.length ^ bb.length
-  for (let i = 0; i < Math.max(ab.length, bb.length); i++) diff |= (ab[i] ?? 0) ^ (bb[i] ?? 0)
-  return diff === 0
-}
-
 const iso = (ms?: number | null) => (ms ? new Date(ms).toISOString() : null)
 
 class Ignore extends Error {}
@@ -57,8 +63,7 @@ serve(async (req) => {
 
   const secret = Deno.env.get('REVENUECAT_WEBHOOK_AUTH')
   if (!secret) { console.error('REVENUECAT_WEBHOOK_AUTH no configurado'); return json({ error: 'misconfigured' }, 500) }
-  const auth = req.headers.get('authorization') || ''
-  if (!timingSafeEqual(auth, secret)) return json({ error: 'unauthorized' }, 401)
+  if (!verifySharedSecret(req.headers.get('authorization'), secret).ok) return json({ error: 'unauthorized' }, 401)
 
   let body: any
   try { body = await req.json() } catch { return json({ error: 'bad json' }, 400) }
@@ -67,12 +72,22 @@ serve(async (req) => {
 
   if (ev.type === 'TEST') return json({ received: true, test: true })
 
+  const maxAgeH = Number(Deno.env.get('REVENUECAT_MAX_EVENT_AGE_HOURS') || 72)
+  const age = checkEventAge(ev.event_timestamp_ms, Date.now(), maxAgeH * 3600_000)
+  if (!age.ok && age.reason !== 'event_too_old') return json({ error: 'bad timestamp' }, 400)
+
   const { data: state, error } = await admin().rpc('iap_event_begin', {
     p_event_id: String(ev.id), p_type: String(ev.type), p_app_user_id: String(ev.app_user_id || ''), p_payload: body,
   })
   if (error) { console.error('iap_event_begin', error.message); return json({ error: 'db' }, 500) }
   if (state === 'duplicate') return json({ received: true, duplicate: true })
   if (state === 'in_progress') return json({ error: 'in progress' }, 409)
+
+  if (!age.ok) {
+    // Viejo: queda registrado para revisar a mano, pero no acredita nada.
+    await admin().rpc('iap_event_finish', { p_event_id: String(ev.id), p_status: 'ignored', p_error: 'event_too_old' })
+    return json({ received: true, ignored: 'event_too_old' })
+  }
 
   try {
     const result = await handle(ev)
@@ -85,15 +100,53 @@ serve(async (req) => {
     }
     console.error('revenuecat-webhook', e)
     await admin().rpc('iap_event_finish', { p_event_id: String(ev.id), p_status: 'failed', p_error: String((e as Error)?.message || e) })
-    return json({ error: (e as Error).message }, 500)   // RevenueCat reintenta
+    return json({ error: 'internal' }, 500)   // RevenueCat reintenta (el detalle queda en iap_webhook_events)
   }
 })
 
-/** Id de Supabase del evento (app_user_id o alguno de los alias). */
+/**
+ * Id de Supabase del evento. La app configura Purchases con appUserID = user.id,
+ * así que app_user_id tiene que ser un UUID. Sólo si no lo es (compra anónima
+ * previa) se mira original_app_user_id y los alias, y únicamente si hay UN solo
+ * UUID entre ellos (con dos cuentas mezcladas no adivinamos).
+ */
 function userIdOf(ev: any): string | null {
-  const cands = [ev.app_user_id, ev.original_app_user_id, ...(Array.isArray(ev.aliases) ? ev.aliases : [])]
-  for (const c of cands) if (typeof c === 'string' && UUID_RE.test(c)) return c
-  return null
+  if (isUuid(ev.app_user_id)) return ev.app_user_id
+  const cands = new Set<string>()
+  for (const c of [ev.original_app_user_id, ...(Array.isArray(ev.aliases) ? ev.aliases : [])]) {
+    if (isUuid(c)) cands.add(String(c).toLowerCase())
+  }
+  return cands.size === 1 ? [...cands][0] : null
+}
+
+/**
+ * Confirma en la API de RevenueCat que el usuario tiene esa compra. Sin
+ * REVENUECAT_SECRET_API_KEY se saltea (salvo REVENUECAT_REQUIRE_API_VERIFY=true).
+ * Si no coincide se lanza un error → 500 → RevenueCat reintenta (por si la API
+ * todavía no se actualizó) y queda 'failed' en iap_webhook_events.
+ */
+async function verifyWithRevenueCat(uid: string, ev: any, consumable: boolean) {
+  const key = Deno.env.get('REVENUECAT_SECRET_API_KEY')
+  if (!key) {
+    if (Deno.env.get('REVENUECAT_REQUIRE_API_VERIFY') === 'true') throw new Error('REVENUECAT_SECRET_API_KEY no configurado')
+    return
+  }
+  const res = await fetch(`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(uid)}`, {
+    headers: { Authorization: `Bearer ${key}` },
+  })
+  if (!res.ok) throw new Error(`RevenueCat API ${res.status}`)
+  const sub = (await res.json())?.subscriber || {}
+  const pid = String(ev.product_id || '')
+  const keys = [pid, pid.split(':')[0]]
+  if (consumable) {
+    const tx = String(ev.transaction_id || '')
+    const found = keys.some((k) => (sub.non_subscriptions?.[k] || []).some((p: any) =>
+      String(p.store_transaction_id) === tx || String(p.id) === tx))
+    if (!found) throw new Error(`compra ${tx} no encontrada en RevenueCat para ${uid}`)
+  } else {
+    const found = keys.some((k) => sub.subscriptions?.[k])
+    if (!found) throw new Error(`suscripción ${pid} no encontrada en RevenueCat para ${uid}`)
+  }
 }
 
 function providerOf(store?: string): string {
@@ -127,7 +180,7 @@ async function handle(ev: any): Promise<unknown> {
   const uid = userIdOf(ev)
   if (!uid) throw new Ignore(`sin usuario de Supabase (${ev.app_user_id})`)
 
-  const allowSandbox = (Deno.env.get('REVENUECAT_ALLOW_SANDBOX') ?? 'true') !== 'false'
+  const allowSandbox = Deno.env.get('REVENUECAT_ALLOW_SANDBOX') === 'true'
   if (ev.environment === 'SANDBOX' && !allowSandbox) throw new Ignore('sandbox deshabilitado')
 
   const product = await productRow(ev.product_id)
@@ -137,6 +190,7 @@ async function handle(ev: any): Promise<unknown> {
   // ── Consumibles ──
   if (type === 'NON_RENEWING_PURCHASE') {
     if (!product) throw new Error(`producto desconocido ${ev.product_id}`)   // falla → reintento cuando se cargue el producto
+    await verifyWithRevenueCat(uid, ev, true)
     const tx = 'rc:' + String(ev.transaction_id || ev.id)
     const { data, error } = await admin().rpc('iap_grant_product', {
       p_uid: uid, p_product_id: product.product_id, p_transaction_id: tx, p_source: 'revenuecat',
@@ -184,6 +238,7 @@ async function handle(ev: any): Promise<unknown> {
     if (!plan) {
       // Un consumible que llega como INITIAL_PURCHASE (no debería): se acredita igual.
       if (product && product.kind !== 'subscription') {
+        await verifyWithRevenueCat(uid, ev, true)
         const { data, error } = await admin().rpc('iap_grant_product', {
           p_uid: uid, p_product_id: product.product_id, p_transaction_id: 'rc:' + String(ev.transaction_id || ev.id),
           p_source: 'revenuecat', p_meta: { event: ev.id },
@@ -195,6 +250,7 @@ async function handle(ev: any): Promise<unknown> {
     }
     const end = iso(ev.expiration_at_ms)
     if (!end) throw new Error('evento sin expiration_at_ms')
+    await verifyWithRevenueCat(uid, ev, false)
     const { data, error } = await admin().rpc('iap_sync_subscription', {
       p_uid: uid, p_plan_slug: plan, p_provider: provider, p_provider_id: providerId,
       p_period_start: iso(ev.purchased_at_ms), p_period_end: end,

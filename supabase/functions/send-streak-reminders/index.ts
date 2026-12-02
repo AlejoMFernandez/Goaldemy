@@ -6,7 +6,8 @@
 //   RESEND_API_KEY      - cuenta en resend.com con un dominio verificado
 //   STREAK_EMAIL_FROM    - ej: "Fulvo <hola@tudominio.com>" (debe matchear el dominio de Resend)
 //   FRONTEND_URL          - ej: https://fulvo.com.ar (para el botón "Jugar ahora")
-//   CRON_SECRET           - string cualquiera; el mismo valor va en el header del cron
+//   CRON_SECRET           - OBLIGATORIO (S2): el mismo valor va en el header
+//                           x-goaldemy-cron-secret. Sin él la función responde 500.
 //   FCM_SERVICE_ACCOUNT   - (opcional) JSON de la cuenta de servicio de Firebase: además
 //                           del email, manda push "racha en peligro" a los que tienen la
 //                           app con avisos activados (SQL 2026-11-28-push-notificaciones.sql).
@@ -14,22 +15,26 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { sendStreakRiskPushes } from '../_shared/fcm.ts'
+import { verifySharedSecret } from '../_shared/signatures.ts'
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-goaldemy-cron-secret',
-}
+// La llama sólo el cron (servidor a servidor): sin CORS abierto.
+const corsHeaders: Record<string, string> = {}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders })
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    return new Response(JSON.stringify({ error: 'Método no permitido' }), { status: 405, headers: { 'Content-Type': 'application/json' } })
   }
 
   try {
-    const cronSecret = Deno.env.get('CRON_SECRET')
-    if (cronSecret && req.headers.get('x-goaldemy-cron-secret') !== cronSecret) {
-      return new Response(JSON.stringify({ error: 'No autorizado' }), {
-        status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    // CRON_SECRET obligatorio: sin secreto configurado → 500, nunca abierta.
+    const auth = verifySharedSecret(req.headers.get('x-goaldemy-cron-secret'), Deno.env.get('CRON_SECRET'))
+    if (!auth.ok) {
+      const misconfigured = auth.reason === 'secret_not_configured'
+      if (misconfigured) console.error('CRON_SECRET no configurado: send-streak-reminders rechaza todo')
+      return new Response(JSON.stringify({ error: misconfigured ? 'CRON_SECRET no configurado' : 'No autorizado' }), {
+        status: misconfigured ? 500 : 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
 
@@ -68,7 +73,7 @@ serve(async (req) => {
     })
   } catch (e) {
     console.error('send-streak-reminders error:', e)
-    return new Response(JSON.stringify({ error: e.message || 'Error interno' }), {
+    return new Response(JSON.stringify({ error: 'Error interno' }), {
       status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   }
@@ -77,7 +82,7 @@ serve(async (req) => {
 async function sendReminderEmail({ resendKey, from, frontendUrl, to, name, streak }: {
   resendKey: string; from: string; frontendUrl: string; to: string; name: string | null; streak: number
 }): Promise<boolean> {
-  const firstName = (name || 'crack').split(' ')[0]
+  const firstName = escapeHtml((name || 'crack').split(' ')[0])
   const subject = `🔥 Tu racha de ${streak} días se corta hoy`
   const html = `
     <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 480px; margin: 0 auto; background:#0f172a; color:#e2e8f0; border-radius:16px; overflow:hidden;">
