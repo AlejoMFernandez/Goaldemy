@@ -3,35 +3,21 @@
  * JUGAR · LOS 14 JUEGOS (diseño V4 aprobado: V4Jugar)
  *
  * · Cabecera: volver al Inicio, "Los N juegos" y cuándo se reinicia la jornada.
- * · Resumen de la jornada: jugados/total, ganados, perdidos y los que quedan.
- * · Premios de hoy: los logros por victorias del día (3, 5, 10 y todos), con
- *   su estado (cobrado / el próximo / faltan N).
+ * · Resumen de la jornada (moodboard 10, fila 09): anillo jugados/total, ✓ y ✕,
+ *   tira con el resultado de cada juego y los premios de hoy como pista con medallas.
  * · "Te quedan N" (más los bloqueados al final) y "Jugados hoy" con ✓ / ✕.
  * Los datos salen de useJornada (mismos services que el Inicio).
  */
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { useJornada, filterTypeFor } from '../components/home/useJornada'
+import { useJornada } from '../components/home/useJornada'
 import GameCard from '../components/game/GameCard.vue'
-import { tap as tapHaptic } from '../services/haptics'
 
 const j = useJornada()
 const { state } = j
 onMounted(j.load)
 
-// ── Filtro por tipo ──
-const filter = ref('todos')
-const FILTERS = [['todos', 'Todos'], ['reloj', 'Contrarreloj'], ['ordenar', 'Ordenar'], ['pensar', 'Pensar']]
-const match = (g) => filter.value === 'todos' || filterTypeFor(g.slug) === filter.value
-const filters = computed(() => FILTERS.map(([key, label]) => ({
-  key, label,
-  count: state.games.filter(g => key === 'todos' || filterTypeFor(g.slug) === key).length,
-})))
-function pick(key) {
-  if (filter.value === key) return
-  tapHaptic()
-  filter.value = key
-}
+const match = () => true
 
 const todoShown = computed(() => j.todo.value.filter(match))
 const lockedShown = computed(() => j.locked.value.filter(match))
@@ -45,11 +31,25 @@ const attempts = computed(() => {
   return Math.max(1, ...r, 1)
 })
 
-const kpis = computed(() => [
-  { value: j.wins.value, label: j.wins.value === 1 ? 'ganado' : 'ganados', color: '#4ade80' },
-  { value: j.losses.value, label: j.losses.value === 1 ? 'perdido' : 'perdidos', color: '#f87171' },
-  { value: j.todo.value.length, label: 'te quedan', color: '#fcd34d' },
-])
+// Anillo: ganados (verde) y perdidos (rojo) sobre el total de juegos
+const ring = computed(() => {
+  const n = Math.max(1, j.total.value)
+  const w = (j.wins.value / n) * 100
+  const l = w + (j.losses.value / n) * 100
+  return { background: `conic-gradient(#4ade80 0 ${w}%, #f87171 ${w}% ${l}%, rgba(255,255,255,.08) ${l}% 100%)` }
+})
+// Tira: un cuadradito por juego con su resultado de hoy
+const strip = computed(() => state.games.map(g => {
+  const st = !j.unlocked(g.slug) ? 'lock' : !j.isPlayed(g.slug) ? 'todo' : j.resultOf(g.slug) === 'win' ? 'win' : 'loss'
+  return { slug: g.slug, st, aria: `${g.name || g.slug}: ${({ lock: 'bloqueado', todo: 'por jugar', win: 'ganado', loss: 'perdido' })[st]}` }
+}))
+// Pista de premios: posición de cada medalla y cuánto está lleno
+const trackFill = computed(() => Math.min(100, (j.wins.value / Math.max(1, j.total.value)) * 100))
+const nextHint = computed(() => {
+  const m = j.nextMilestone.value
+  if (!m || m.got) return ''
+  return m.left === 1 ? `Ganá 1 más para ${m.name}` : `Faltan ${m.left} para ${m.name}`
+})
 
 // Premios de hoy: cobrado (✓) · el próximo (dorado) · pendientes
 const prizes = computed(() => {
@@ -58,6 +58,7 @@ const prizes = computed(() => {
     const st = m.got ? 'done' : (next && next.at === m.at ? 'next' : '')
     return {
       ...m, st,
+      x: (m.at / Math.max(1, j.total.value)) * 100,
       label: m.name,
       sub: m.got ? 'cobrado' : m.owned ? 'ya es tuyo' : `faltan ${m.left}`,
       aria: `Al ganar ${m.at}: ${m.name}${m.points ? `, +${m.points} XP` : ''}${m.got ? ', cobrado' : ''}`,
@@ -80,30 +81,36 @@ const prizes = computed(() => {
       </span>
     </header>
 
-    <!-- Resumen de la jornada + premios de hoy -->
+    <!-- Resumen de la jornada (moodboard 10 · fila 09) -->
     <section class="jg-sum" aria-label="Resumen de la jornada">
       <div class="jg-sum-top">
-        <div class="jg-count">
-          <span class="lb">JORNADA</span>
-          <span class="n">{{ state.loading ? '–' : j.played.value.length }}<small>/{{ state.loading ? '–' : j.total.value }}</small></span>
-        </div>
-        <div class="jg-kpis">
-          <div v-for="k in kpis" :key="k.label" class="kpi">
-            <b :style="{ color: k.color }">{{ state.loading ? '–' : k.value }}</b>
-            <span>{{ k.label }}</span>
+        <div class="jg-ring" :style="ring" role="img" :aria-label="`Jugaste ${j.played.value.length} de ${j.total.value}`">
+          <div class="in">
+            <span class="n">{{ state.loading ? '–' : j.played.value.length }}</span>
+            <span class="of">de {{ state.loading ? '–' : j.total.value }}</span>
           </div>
+        </div>
+        <div class="jg-wl">
+          <div class="wl w"><span class="ic" aria-hidden="true">✓</span><b>{{ state.loading ? '–' : j.wins.value }}</b><span class="t">{{ j.wins.value === 1 ? 'ganado' : 'ganados' }}</span></div>
+          <div class="wl l"><span class="ic" aria-hidden="true">✕</span><b>{{ state.loading ? '–' : j.losses.value }}</b><span class="t">{{ j.losses.value === 1 ? 'perdido' : 'perdidos' }}</span></div>
+        </div>
+        <div class="jg-strip" :style="{ '--n': strip.length }">
+          <span v-for="(g, i) in strip" :key="g.slug" class="sq" :class="'is-' + g.st" :style="{ animationDelay: (i * 30) + 'ms' }" role="img" :aria-label="g.aria">
+            <template v-if="g.st === 'win'">✓</template><template v-else-if="g.st === 'loss'">✕</template><template v-else-if="g.st === 'lock'">–</template>
+          </span>
         </div>
       </div>
       <div v-if="prizes.length" class="jg-prz">
-        <span class="lb">PREMIOS DE HOY</span>
-        <div class="jg-prz-row" :style="{ '--n': prizes.length }">
-          <div v-for="p in prizes" :key="p.code" class="pz" :class="'is-' + (p.st || 'idle')" :aria-label="p.aria" role="img">
+        <div class="jg-prz-h"><span class="lb gold">PREMIOS DE HOY</span><span class="lb">{{ nextHint }}</span></div>
+        <div class="jg-track">
+          <i class="rail"></i>
+          <i class="fill" :style="{ width: trackFill + '%' }"></i>
+          <div v-for="p in prizes" :key="p.code" class="md" :class="'is-' + (p.st || 'idle')" :style="{ left: p.x + '%' }" :aria-label="p.aria" role="img">
             <span class="dot">
-              <svg v-if="p.st === 'done'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-              <template v-else>{{ p.at }}</template>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="9" r="6" /><path d="M8.5 14L7 22l5-3 5 3-1.5-8" /></svg>
             </span>
+            <span class="at">{{ p.at }}</span>
             <span class="nm">{{ p.label }}</span>
-            <span class="sb">{{ p.sub }}</span>
           </div>
         </div>
       </div>
@@ -131,7 +138,6 @@ const prizes = computed(() => {
           </div>
         </div>
       </template>
-      <p v-else-if="filter !== 'todos' && !playedShown.length" class="jg-empty">No hay juegos de este tipo.</p>
 
       <!-- Jugados hoy -->
       <template v-if="playedShown.length">
@@ -163,36 +169,46 @@ const prizes = computed(() => {
 .jg-reset { display: flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08); font-family: var(--font-bug); font-weight: 700; font-size: 14px; color: #cbd5e1; white-space: nowrap; }
 .jg-reset.soon { background: rgba(239, 68, 68, .18); border-color: rgba(248, 113, 113, .45); color: #fecaca; }
 
-/* resumen */
-.jg-sum { border-radius: 18px; padding: 12px; background: linear-gradient(160deg, #13233f 0%, #0f172a 70%); border: 1px solid rgba(255, 255, 255, .08); display: flex; flex-direction: column; gap: 10px; }
-.jg-sum-top { display: flex; align-items: center; gap: 10px; }
+/* resumen de la jornada */
+.jg-sum { border-radius: 22px; padding: 16px; background: linear-gradient(180deg, #151c3f, #0c1230); border: 1px solid rgba(252, 211, 77, .22); display: flex; flex-direction: column; gap: 14px; animation: jg-in .4s ease-out both; }
+.jg-sum-top { display: grid; grid-template-columns: auto 1fr; gap: 14px 16px; align-items: center; }
 .lb { font-size: 10.5px; font-weight: 800; letter-spacing: 1.2px; color: #94a3b8; }
-.jg-count { display: flex; flex-direction: column; padding-right: 6px; }
-.jg-count .n { font-family: var(--font-bug); font-weight: 800; font-size: 38px; line-height: .9; font-variant-numeric: tabular-nums; }
-.jg-count .n small { font-size: 22px; color: #475569; }
-.jg-kpis { flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.kpi { border-radius: 12px; padding: 7px 4px; background: rgba(255, 255, 255, .04); display: flex; flex-direction: column; align-items: center; gap: 1px; }
-.kpi b { font-family: var(--font-bug); font-weight: 800; font-size: 19px; line-height: 1; font-variant-numeric: tabular-nums; }
-.kpi span { font-size: 10.5px; color: #94a3b8; }
-.jg-prz { display: flex; flex-direction: column; gap: 6px; }
-.jg-prz-row { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 6px; }
-.pz { position: relative; border-radius: 12px; padding: 7px 4px 6px; background: rgba(255, 255, 255, .03); border: 1px solid rgba(255, 255, 255, .07); display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
-.pz .dot { width: 26px; height: 26px; border-radius: 50%; background: #1e293b; display: grid; place-items: center; font-family: var(--font-bug); font-weight: 800; font-size: 13px; color: #cbd5e1; }
-.pz .nm { font-family: var(--font-bug); font-weight: 800; font-size: 13px; line-height: 1.05; color: #cbd5e1; max-width: 100%; text-align: center; overflow-wrap: anywhere; }
-.pz .sb { font-size: 10px; color: #64748b; white-space: nowrap; }
-.pz.is-done { background: rgba(34, 197, 94, .1); border-color: rgba(74, 222, 128, .35); }
-.pz.is-done .dot { background: #22c55e; }
-.pz.is-done .nm { color: #86efac; }
-.pz.is-next { background: rgba(251, 191, 36, .1); border-color: rgba(251, 191, 36, .45); }
-.pz.is-next .dot { background: #fbbf24; color: #451a03; }
-.pz.is-next .nm { color: #fde68a; }
-
-/* filtro */
-.jg-filters { display: flex; gap: 6px; overflow-x: auto; margin: 0 calc(-1 * var(--pad)); padding: 0 var(--pad); }
-.jg-filters button { min-height: 44px; padding: 0 11px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .04); color: #cbd5e1; font: inherit; font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; flex: none; transition: background .2s, color .2s; }
-.jg-filters button .c { min-width: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 999px; background: rgba(255, 255, 255, .08); font-family: var(--font-bug); font-weight: 800; font-size: 12px; line-height: 18px; text-align: center; }
-.jg-filters button.on { background: linear-gradient(180deg, #fff, #e2e8f0); border-color: #fff; color: #0f172a; }
-.jg-filters button.on .c { background: rgba(15, 23, 42, .12); }
+.lb.gold { color: #fcd34d; }
+.jg-ring { width: 104px; height: 104px; border-radius: 50%; display: grid; place-items: center; transition: background .6s; }
+.jg-ring .in { width: 82px; height: 82px; border-radius: 50%; background: #0d1330; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.jg-ring .n { font-family: var(--font-bug); font-weight: 800; font-size: 38px; line-height: .9; font-variant-numeric: tabular-nums; }
+.jg-ring .of { font-family: var(--font-bug); font-weight: 700; font-size: 14px; color: #94a3b8; }
+.jg-wl { display: flex; flex-direction: column; gap: 8px; }
+.wl { display: flex; align-items: center; gap: 10px; }
+.wl .ic { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 15px; flex: none; }
+.wl.w .ic { background: #4ade80; color: #052e16; } .wl.l .ic { background: #f87171; color: #3b0a0a; }
+.wl b { font-family: var(--font-bug); font-weight: 800; font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; }
+.wl .t { font-size: 11px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; color: #94a3b8; }
+.jg-strip { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.sq { aspect-ratio: 1; border-radius: 9px; display: grid; place-items: center; font-weight: 900; font-size: 13px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .10); color: #94a3b8; animation: jg-in .32s ease-out both; }
+.sq.is-win { background: rgba(74, 222, 128, .22); border-color: rgba(74, 222, 128, .6); color: #4ade80; }
+.sq.is-loss { background: rgba(248, 113, 113, .18); border-color: rgba(248, 113, 113, .55); color: #f87171; }
+.sq.is-lock { background: rgba(255, 255, 255, .02); border-color: rgba(255, 255, 255, .06); color: #64748b; }
+.jg-prz { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .07); }
+.jg-prz-h { display: flex; justify-content: space-between; gap: 8px; }
+.jg-track { position: relative; height: 92px; margin: 0 26px; }
+.jg-track .rail, .jg-track .fill { position: absolute; left: 0; top: 19px; height: 8px; border-radius: 4px; }
+.jg-track .rail { right: 0; background: rgba(255, 255, 255, .08); }
+.jg-track .fill { background: linear-gradient(90deg, #4ade80, #fcd34d); transition: width .8s cubic-bezier(.22, 1.2, .36, 1); }
+.md { position: absolute; top: 0; width: 76px; margin-left: -38px; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.md .dot { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: #141a38; border: 3px solid rgba(255, 255, 255, .18); color: #94a3b8; }
+.md .at { font-family: var(--font-bug); font-weight: 800; font-size: 15px; line-height: 1; color: #94a3b8; }
+.md .nm { font-size: 10px; font-weight: 700; line-height: 1.15; color: #94a3b8; }
+.md.is-done .dot { background: #4ade80; border-color: #86efac; color: #052e16; }
+.md.is-done .at, .md.is-done .nm { color: #4ade80; }
+.md.is-next .dot { background: #fcd34d; border-color: #fde68a; color: #2a1700; animation: md-pulse 1.6s ease infinite; }
+.md.is-next .at, .md.is-next .nm { color: #fcd34d; }
+@keyframes md-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(252, 211, 77, .55); } 50% { box-shadow: 0 0 0 8px rgba(252, 211, 77, 0); } }
+@media (min-width: 900px) {
+  .jg-sum-top { grid-template-columns: auto auto 1fr; }
+  .jg-strip { grid-column: auto; grid-template-columns: repeat(min(var(--n), 14), minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .jg-sum, .sq, .md.is-next .dot { animation: none; } .jg-track .fill { transition: none; } }
 
 /* grillas */
 .jg-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 2px; }

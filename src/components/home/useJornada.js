@@ -92,8 +92,10 @@ export function useJornada({ withStreaks = true } = {}) {
   const locked = computed(() => state.games.filter(g => !unlocked(g.slug)))
   const wins = computed(() => played.value.filter(g => resultOf(g.slug) === 'win').length)
   const losses = computed(() => played.value.length - wins.value)
-  const total = computed(() => playable.value.length)
-  const allDone = computed(() => !state.loading && total.value > 0 && todo.value.length === 0)
+  // Todos los juegos activos (bloqueados incluidos): sale de la tabla games, así que
+  // sumar un juego nuevo lo actualiza solo. Es el mismo número que pide "Barrida limpia".
+  const total = computed(() => state.games.length)
+  const allDone = computed(() => !state.loading && playable.value.length > 0 && todo.value.length === 0)
 
   // ── Premios de hoy (logros por victorias del día) ──
   const milestones = computed(() => {
