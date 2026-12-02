@@ -1,20 +1,27 @@
 <script>
 import AppButton from '../../components/common/AppButton.vue';
+import TurnstileWidget from '../../components/auth/TurnstileWidget.vue';
 import { resetPasswordForEmail } from '../../services/auth';
 import { pushErrorToast } from '../../stores/notifications';
 
 export default {
   name: 'ForgotPassword',
-  components: { AppButton },
+  components: { AppButton, TurnstileWidget },
   data() {
     return {
       email: '',
       loading: false,
+      captchaToken: null,
       error: '',
       sent: false,
     };
   },
   methods: {
+    async waitCaptcha(ms = 4000) {
+      const t0 = Date.now()
+      while (!this.captchaToken && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 120))
+      return this.captchaToken
+    },
     async handleSubmit() {
       if (!this.email) {
         this.error = 'Ingresá tu email para enviar el enlace de reseteo.';
@@ -24,12 +31,13 @@ export default {
       try {
         this.loading = true;
         this.error = '';
-        await resetPasswordForEmail(this.email);
+        await resetPasswordForEmail(this.email, await this.waitCaptcha());
         this.sent = true;
       } catch (e) {
         console.error(e);
         this.error = e?.message || 'No pudimos enviar el email de reseteo.';
       } finally {
+        try { this.$refs.captcha?.reset() } catch {}
         this.loading = false;
       }
     }
@@ -75,6 +83,7 @@ export default {
           v-model="email"
         />
       </div>
+      <TurnstileWidget ref="captcha" @token="captchaToken = $event" />
       <AppButton type="submit" class="w-full" :disabled="loading">Enviar enlace</AppButton>
       <p class="text-center text-sm text-slate-300">¿Ya te acordaste? <RouterLink to="/login" class="text-emerald-400 hover:text-emerald-300 underline-offset-2 hover:underline">Iniciar sesión</RouterLink></p>
     </form>

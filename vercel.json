@@ -64,7 +64,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.fotmob.com https://flagcdn.com https://pihoijedkkapkilylavn.supabase.co https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://pihoijedkkapkilylavn.supabase.co wss://pihoijedkkapkilylavn.supabase.co https://images.fotmob.com https://flagcdn.com; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://images.fotmob.com https://flagcdn.com https://pihoijedkkapkilylavn.supabase.co https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://challenges.cloudflare.com https://pihoijedkkapkilylavn.supabase.co wss://pihoijedkkapkilylavn.supabase.co https://images.fotmob.com https://flagcdn.com; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         }
       ]
     },
@@ -79,7 +79,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' https://vercel.live; style-src 'self' 'unsafe-inline' https://vercel.live; img-src 'self' data: blob: https://images.fotmob.com https://flagcdn.com https://pihoijedkkapkilylavn.supabase.co https://*.googleusercontent.com https://vercel.live https://vercel.com; font-src 'self' data: https://vercel.live https://assets.vercel.com; connect-src 'self' https://pihoijedkkapkilylavn.supabase.co wss://pihoijedkkapkilylavn.supabase.co https://images.fotmob.com https://flagcdn.com https://vercel.live wss://ws-us3.pusher.com; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; frame-src https://vercel.live; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self' https://vercel.live https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://vercel.live; img-src 'self' data: blob: https://images.fotmob.com https://flagcdn.com https://pihoijedkkapkilylavn.supabase.co https://*.googleusercontent.com https://vercel.live https://vercel.com; font-src 'self' data: https://vercel.live https://assets.vercel.com; connect-src 'self' https://challenges.cloudflare.com https://pihoijedkkapkilylavn.supabase.co wss://pihoijedkkapkilylavn.supabase.co https://images.fotmob.com https://flagcdn.com https://vercel.live wss://ws-us3.pusher.com; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; frame-src https://vercel.live https://challenges.cloudflare.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests"
         }
       ]
     },

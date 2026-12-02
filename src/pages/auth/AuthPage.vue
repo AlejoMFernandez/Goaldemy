@@ -2,6 +2,7 @@
 import AppButton from '../../components/common/AppButton.vue';
 import SearchSelect from '../../components/common/SearchSelect.vue';
 import LegalModal from '../../components/legal/LegalModal.vue';
+import TurnstileWidget from '../../components/auth/TurnstileWidget.vue';
 import { getPendingGuestSummary } from '../../services/guest-play';
 import { login, register, continueWithGoogle, isStrongPassword, PASSWORD_RULE_TEXT } from '../../services/auth';
 import { socialProviders, nativeSocialLogin, continueWithAppleWeb } from '../../services/social-auth';
@@ -17,6 +18,7 @@ export default {
     AppButton,
     SearchSelect,
     LegalModal,
+    TurnstileWidget,
   },
   data() {
     const countryOptions = Object.entries(countriesMap)
@@ -57,6 +59,8 @@ export default {
       guestXp: 0,
       // Login social: qué botones hay según plataforma y config (ver services/social-auth.js)
       social: socialProviders(),
+      // Token de Cloudflare Turnstile (un solo uso: se pide otro tras cada intento)
+      captchaToken: null,
     };
   },
   created() {
@@ -153,12 +157,22 @@ export default {
       if (this.mode === 'login') return this.handleLogin()
       return this.handleRegister()
     },
+    // Si el usuario toca rápido, Turnstile puede no haber terminado: esperamos un poco.
+    async waitCaptcha(ms = 4000) {
+      const t0 = Date.now()
+      while (!this.captchaToken && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 120))
+      return this.captchaToken
+    },
+    resetCaptcha() {
+      try { this.$refs.captcha?.reset() } catch {}
+    },
     async handleLogin() {
       this.fieldError = { name: false, email: false, password: false }
       try {
         this.loading = true
         this.error = ''
-        await login(this.user.email, this.user.password);
+        const token = await this.waitCaptcha()
+        await login(this.user.email, this.user.password, token);
         this.$router.push('/profile');
       } catch (error) {
         console.error(error);
@@ -166,6 +180,7 @@ export default {
         // No sabemos si falló el email o la contraseña — resaltamos los dos.
         this.fieldError.email = true
         this.fieldError.password = true
+        this.resetCaptcha()
       }
       this.loading = false;
     },
@@ -199,13 +214,15 @@ export default {
           favorite_team: this.user.favorite_team?.trim() || null,
           favorite_player: this.user.favorite_player?.trim() || null,
         }
-        await register(this.user.email, this.user.password, profile);
+        const token = await this.waitCaptcha()
+        await register(this.user.email, this.user.password, profile, token);
         this.notice = 'Te enviamos un correo para confirmar tu cuenta. Verificá tu email para continuar.'
         this.$router.push('/verify-email');
       } catch (error) {
         console.error(error);
         this.error = error?.message || 'No se pudo registrar.'
         this.fieldError.email = true
+        this.resetCaptcha()
         try { pushErrorToast(this.error) } catch {}
       } finally {
         this.loading = false;
@@ -361,6 +378,8 @@ export default {
             <SearchSelect label="Jugador favorito" :show-images="true" :img-size="40" v-model="user.favorite_player" :options="players" placeholder="Escribí 3 letras para filtrar" />
           </div>
         </div>
+
+        <TurnstileWidget ref="captcha" @token="captchaToken = $event" />
 
         <button type="submit" class="au-submit" :disabled="loading">
           <template v-if="loading">{{ mode === 'login' ? 'ENTRANDO…' : 'CREANDO…' }}</template>
