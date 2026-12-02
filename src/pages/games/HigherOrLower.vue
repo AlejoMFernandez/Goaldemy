@@ -435,9 +435,9 @@ export default {
         <ScoreBug ref="bug" :timed="false" chainMode :corrects="chain" :target="target" :xp="xpEarned" />
 
         <!-- Zócalo: qué se compara, gira al cambiar de stat -->
-        <div ref="catBox" class="hl-catbox">
+        <div class="hl-cat">
           <span class="hl-cat-a">Comparan</span>
-          <span class="hl-cat-b">{{ currentCategory.label }}</span>
+          <span ref="catBox" class="hl-catbox">{{ currentCategory.label }}</span>
           <span v-if="seasonTag" class="hl-cat-c">{{ seasonTag }}</span>
         </div>
 
@@ -472,18 +472,18 @@ export default {
         </Transition>
 
         <!-- Botones -->
-        <div v-if="!gameOver" class="flex flex-col items-center gap-3">
-          <p class="text-slate-300 text-sm text-center px-2">
+        <div v-if="!gameOver" class="flex flex-col items-stretch gap-3">
+          <p class="text-slate-300 text-[15px] text-center px-2">
             ¿<span class="text-white font-semibold">{{ surname(rightPlayer?.name) }}</span> tiene más o menos que <span class="text-white font-semibold">{{ surname(leftPlayer?.name) }}</span>?
           </p>
-          <div class="flex gap-3">
+          <div class="hl-btns">
             <button class="hl-btn hl-btn-up" @click="guess(true)" :disabled="revealed || animating">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
-              Mayor
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 4l9 14H3z"/></svg>
+              Más
             </button>
             <button class="hl-btn hl-btn-dn" @click="guess(false)" :disabled="revealed || animating">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
-              Menor
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 20L3 6h18z"/></svg>
+              Menos
             </button>
           </div>
         </div>
@@ -533,18 +533,12 @@ export default {
 
 .hl-stage { display: grid; gap: 12px; }
 
-/* Zócalo "Comparan: X" — gira al cambiar de categoría */
-.hl-catbox {
-  justify-self: center;
-  display: flex;
-  align-items: stretch;
-  font-weight: 800;
-  text-transform: uppercase;
-  border-radius: 8px;
-  overflow: hidden;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
-  perspective: 400px;
-}
+/* Zócalo (Moodboard 10): la stat grande y centrada en el amarillo; "Comparan" y la temporada afuera, en chico */
+.hl-cat { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.hl-cat-a, .hl-cat-c { font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #8b93b8; }
+.hl-cat-c { color: #cbd5e1; letter-spacing: .08em; }
+.hl-catbox { padding: 6px 34px; border-radius: 14px; background: var(--play-400, #fcd34d); color: #2a1700; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 32px; line-height: 1; text-transform: uppercase; text-align: center; box-shadow: 0 8px 20px rgba(0, 0, 0, .4); perspective: 400px; }
+@media (min-width: 768px) { .hl-catbox { font-size: 42px; } }
 .hl-catbox.flip { animation: hl-catflip 0.5s ease; }
 @keyframes hl-catflip {
   0% { transform: rotateX(0); }
@@ -552,10 +546,6 @@ export default {
   55% { transform: rotateX(-90deg); }
   100% { transform: rotateX(0); }
 }
-.hl-cat-a, .hl-cat-b, .hl-cat-c { padding: 6px 12px; display: flex; align-items: center; }
-.hl-cat-a { background: var(--play-400); color: #141005; font-size: 12px; letter-spacing: 0.1em; }
-.hl-cat-b { background: #fff; color: #070a1a; font-size: 17px; }
-.hl-cat-c { background: var(--mb-900, #0b1024); color: #38bdf8; font-size: 11px; letter-spacing: 0.08em; }
 
 /* Cara a cara diagonal */
 .hl-vs {
@@ -610,15 +600,40 @@ export default {
   position: absolute; top: 0; bottom: 0; left: calc(50% - 2px); width: 4px; background: #fff; transform: skewX(-10deg); z-index: 2;
 }
 
+.hl-btns { display: flex; gap: 10px; }
 .hl-btn {
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 12px 32px; border-radius: 12px; border: 0; cursor: pointer;
-  font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; font-size: 15px; color: #fff;
-  transition: transform 0.15s, filter 0.15s;
+  flex: 1; min-height: 64px; display: flex; align-items: center; justify-content: center; gap: 10px;
+  border-radius: 16px; border: 0; cursor: pointer;
+  font-family: var(--font-shout); font-style: italic; font-weight: 800; text-transform: uppercase; font-size: 26px; letter-spacing: .02em;
+  transition: transform 0.12s, box-shadow 0.12s;
 }
-.hl-btn svg { width: 18px; height: 18px; }
-.hl-btn:active:not(:disabled) { transform: scale(0.96); }
+.hl-btn svg { width: 22px; height: 22px; }
+.hl-btn:active:not(:disabled) { transform: translateY(4px); }
 .hl-btn:disabled { opacity: 0.4; pointer-events: none; }
-.hl-btn-up { background: linear-gradient(180deg, #16a34a, #15803d); }
-.hl-btn-dn { background: linear-gradient(180deg, #dc2626, #991b1b); }
+.hl-btn-up { background: linear-gradient(180deg, #86efac, #22c55e); color: #052e16; box-shadow: 0 6px 0 #15803d; }
+.hl-btn-dn { background: linear-gradient(180deg, #fca5a5, #ef4444); color: #3b0a0a; box-shadow: 0 6px 0 #b91c1c; }
+.hl-btn-up:active:not(:disabled) { box-shadow: 0 2px 0 #15803d; } .hl-btn-dn:active:not(:disabled) { box-shadow: 0 2px 0 #b91c1c; }
+
+/* Celular: cara a cara vertical en diagonal (Moodboard 10) */
+@media (max-width: 639px) {
+  .hl-vs { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; min-height: 380px; }
+  .hl-side { grid-template-columns: auto minmax(0, 1fr); align-content: center; justify-items: start; column-gap: 14px; padding: 16px 18px; }
+  .hl-side-l { clip-path: polygon(0 0, 100% 0, 100% 86%, 0 100%); padding-bottom: 30px; }
+  .hl-side-r { clip-path: polygon(0 14%, 100% 0, 100% 100%, 0 100%); margin-top: -26px; padding-top: 40px; }
+  .hl-side .hl-photo { grid-row: 1 / span 4; width: 96px; height: 120px; }
+  .hl-side-l > .hl-name, .hl-side-l > .hl-team, .hl-side-l > .hl-val { grid-column: 2; }
+  .hl-side-r { grid-template-columns: minmax(0, 1fr) auto; }
+  .hl-side-r > .hl-name, .hl-side-r > .hl-team, .hl-side-r > .hl-val { grid-column: 1; justify-self: end; }
+  .hl-side-r > .hl-photo { grid-column: 2; grid-row: 1 / span 4; }
+  .hl-val { font-size: 3.2rem; }
+  .hl-mid { top: 50%; transform: translate(-50%, -50%) rotate(-8deg); }
+  .hl-divider { display: none; }
+}
+@media (min-width: 768px) {
+  .hl-vs { min-height: 380px; border-radius: 24px; }
+  .hl-photo { width: 150px; height: 190px; border-radius: 18px; }
+  .hl-name { font-size: 24px; }
+  .hl-val { font-size: 5rem; }
+}
+@media (prefers-reduced-motion: reduce) { .hl-catbox.flip { animation: none; } }
 </style>
