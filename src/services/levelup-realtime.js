@@ -2,6 +2,7 @@ import { supabase } from './supabase'
 import { pushLevelUpToast } from '../stores/notifications'
 
 let channel = null
+let channelUserId = null
 let currentUserId = null
 let lastKnownLevel = null
 let initialized = false
@@ -26,21 +27,33 @@ export function initLevelUpRealtime() {
 
   // `subscribing`: onAuthStateChange y getUser() llaman casi juntos; sin esto los dos pasaban
   // el chequeo de `channel` durante el await y el canal quedaba con el listener DOBLE.
+  // El canal sólo se recrea si cambia el usuario (no en cada TOKEN_REFRESHED).
   let subscribing = false
+  const dropChannel = () => {
+    if (channel) { try { supabase.removeChannel(channel) } catch {} }
+    channel = null
+    channelUserId = null
+  }
   const ensureSubscribed = async () => {
-    if (!currentUserId || channel || subscribing) return
+    if (!currentUserId) return
+    if (channel && channelUserId === currentUserId) return
+    if (subscribing) return
     subscribing = true
-    try { lastKnownLevel = await fetchLevel(currentUserId) } finally { subscribing = false }
-    if (channel) return
-    try { if (lastKnownLevel != null) localStorage.setItem(storageKeyForUser(currentUserId), String(lastKnownLevel)) } catch {}
+    const uid = currentUserId
+    try { lastKnownLevel = await fetchLevel(uid) } finally { subscribing = false }
+    if (uid !== currentUserId) return ensureSubscribed() // cambió el usuario durante el await
+    if (channel && channelUserId === uid) return
+    dropChannel()
+    try { if (lastKnownLevel != null) localStorage.setItem(storageKeyForUser(uid), String(lastKnownLevel)) } catch {}
+    channelUserId = uid
     channel = supabase
-      .channel('xp_events_levelup')
+      .channel(`xp_events_levelup:${uid}`)
       .on(
         'postgres_changes',
-        // Sin filtro de servidor: con `filter: user_id=eq.…` dejaban de llegar los eventos y la
-        // subida por XP de un logro (ej. Nv 9 → 10 con "Ojo de halcón") no se detectaba.
-        // El callback ya descarta lo que no es del usuario.
-        { event: 'INSERT', schema: 'public', table: 'xp_events' },
+        // Filtro en el servidor: Realtime sólo manda los xp_events de este usuario
+        // (antes llegaban los de todos y se descartaban acá). Si un evento no llegara,
+        // xp.js igual detecta la subida (detectAndToastLevelUp).
+        { event: 'INSERT', schema: 'public', table: 'xp_events', filter: `user_id=eq.${uid}` },
         async payload => {
           if (!currentUserId) return
           const row = payload?.new
@@ -56,21 +69,20 @@ export function initLevelUpRealtime() {
       .subscribe()
   }
 
-  supabase.auth.onAuthStateChange(async (_evt, session) => {
+  authUnsubscribe = supabase.auth.onAuthStateChange(async (_evt, session) => {
     currentUserId = session?.user?.id || null
     if (!currentUserId) {
-      if (channel) supabase.removeChannel(channel)
-      channel = null
+      dropChannel()
       lastKnownLevel = null
       return
     }
     await ensureSubscribed()
-  })
+  }).data?.subscription?.unsubscribe
 
   supabase.auth.getUser().then(async ({ data }) => {
     currentUserId = data?.user?.id || null
     if (currentUserId) await ensureSubscribed()
-  })
+  }).catch(() => {})
 
   return channel
 }
@@ -80,7 +92,9 @@ export function teardownLevelUpRealtime() {
     if (channel) supabase.removeChannel(channel)
     if (typeof authUnsubscribe === 'function') authUnsubscribe()
   } finally {
+    authUnsubscribe = null
     channel = null
+    channelUserId = null
     lastKnownLevel = null
     initialized = false
   }

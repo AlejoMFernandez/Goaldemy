@@ -199,7 +199,7 @@ export default {
         const result = correctPositions === winThreshold ? 'win' : 'loss'
         this.afterReveal(() => { if (result === 'win') celebrateGameWin(); else announceGameLoss() })
         if (this.allowXp && this.xpEarned > 0) {
-          try { await awardXpBatch({ gameCode: 'age-order', totalXp: this.xpEarned, corrects: correctPositions }) } catch {}
+          try { await awardXpBatch({ gameCode: 'age-order', totalXp: this.xpEarned, corrects: correctPositions, sessionId: this.sessionId }) } catch {}
         }
         try { await completeChallengeSession(this.sessionId, this.score, this.xpEarned, { result, correctPositions, finalOrder: [...this.slots], correctness: [...this.correctness], items: this.items, corrects: correctPositions }) } catch {}
         try { const mod = await import('../../services/game-modes'); await mod.checkAndUnlockDailyWins('age-order') } catch {}

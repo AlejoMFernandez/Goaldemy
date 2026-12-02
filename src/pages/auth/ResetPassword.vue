@@ -1,7 +1,7 @@
 <script>
 import AppH1 from '../../components/common/AppH1.vue'
 import AppButton from '../../components/common/AppButton.vue'
-import { updatePassword } from '../../services/auth'
+import { updatePassword, isStrongPassword, PASSWORD_RULE_TEXT } from '../../services/auth'
 
 export default {
   name: 'ResetPassword',
@@ -20,8 +20,8 @@ export default {
   methods: {
     async handleSubmit() {
       this.error = ''
-      if ((this.user.password || '').length < 6) {
-        this.error = 'La contraseña debe tener al menos 6 caracteres.'
+      if (!isStrongPassword(this.user.password)) {
+        this.error = PASSWORD_RULE_TEXT
         return
       }
       if (this.user.password !== this.user.confirm) {

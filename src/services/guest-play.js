@@ -45,7 +45,8 @@ export function computeGuestRewards(corrects = 0, total = 0) {
   const c = Math.min(Math.max(corrects || 0, 0), t)
   const perfect = c >= t
   const xp = Math.min(c * 10 + (perfect ? 50 : 0), 150)
-  const fichas = Math.min(c * 4 + (perfect ? 20 : 0), 60)
+  // S1 (2026-12-01-s1-04): Fichas a la mitad. El servidor además cobra 1 vez por juego, dentro de las 72 h del alta.
+  const fichas = Math.min(c * 2 + (perfect ? 10 : 0), 30)
   const xpForLevel2 = 100
   const pct = Math.min(100, Math.round((xp / xpForLevel2) * 100))
   const levelUp = xp >= xpForLevel2

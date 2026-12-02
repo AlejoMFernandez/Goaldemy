@@ -281,7 +281,7 @@ export default {
           setPendingGuestClaim({ game: 'football-grid', corrects: this.corrects, total: 9, maxStreak: 0 })
         }
       } else if (this.allowXp && this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'football-grid', totalXp: this.xpEarned, corrects: this.corrects }).catch(() => {})
+        await awardXpBatch({ gameCode: 'football-grid', totalXp: this.xpEarned, corrects: this.corrects, sessionId: this.sessionId }).catch(() => {})
       }
       try {
         const result = allCorrect ? 'win' : 'loss'

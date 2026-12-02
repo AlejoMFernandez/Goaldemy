@@ -3,7 +3,7 @@ import AppButton from '../../components/common/AppButton.vue';
 import SearchSelect from '../../components/common/SearchSelect.vue';
 import LegalModal from '../../components/legal/LegalModal.vue';
 import { getPendingGuestSummary } from '../../services/guest-play';
-import { login, register, continueWithGoogle } from '../../services/auth';
+import { login, register, continueWithGoogle, isStrongPassword, PASSWORD_RULE_TEXT } from '../../services/auth';
 import { socialProviders, nativeSocialLogin, continueWithAppleWeb } from '../../services/social-auth';
 import { isNative } from '../../services/native';
 import { flagUrl } from '../../services/countries';
@@ -181,8 +181,8 @@ export default {
           try { pushErrorToast(this.error) } catch {}
           return
         }
-        if ((this.user.password || '').length < 6) {
-          this.error = 'Tu contraseña es muy corta. Debe tener al menos 6 caracteres.'
+        if (!isStrongPassword(this.user.password)) {
+          this.error = PASSWORD_RULE_TEXT
           this.fieldError.password = true
           try { pushErrorToast(this.error) } catch {}
           return
@@ -327,7 +327,7 @@ export default {
           <label :for="mode === 'login' ? 'password' : 'reg_password'" class="au-label">Contraseña</label>
           <span class="relative block">
             <input :id="mode === 'login' ? 'password' : 'reg_password'" v-model="user.password" required :type="showPass ? 'text' : 'password'" class="au-input pr-[52px]"
-              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :placeholder="mode === 'login' ? 'Tu contraseña' : 'Mínimo 6 caracteres'"
+              :autocomplete="mode === 'login' ? 'current-password' : 'new-password'" :placeholder="mode === 'login' ? 'Tu contraseña' : 'Mínimo 8, con letras y números'"
               :class="fieldError.password ? 'is-bad' : ''" @input="fieldError.password = false" />
             <button type="button" class="au-eye" :class="showPass ? 'is-on' : ''" :aria-label="showPass ? 'Ocultar contraseña' : 'Mostrar contraseña'" :aria-pressed="showPass"
               :aria-controls="mode === 'login' ? 'password' : 'reg_password'" @click="showPass = !showPass">

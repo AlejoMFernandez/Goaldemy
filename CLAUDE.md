@@ -10,7 +10,7 @@ FULVO es una app de micro-juegos de fútbol gamificada (XP, rachas, logros, rang
 - **vite-plugin-pwa** (Workbox) — config en `vite.config.js`
 - **Capacitor 8** (`capacitor.config.json`, `android/`) — puente en `src/services/native.js`
 - Fuentes self-hosted con `@fontsource` (importadas en `src/main.js`)
-- Deploy: Vercel (`vercel.json`: rewrites SPA + proxy `/fotmob`)
+- Deploy: Vercel (`vercel.json`: rewrites SPA + cabeceras/CSP; `api/fotmob.js` = proxy de FotMob con lista blanca)
 
 ## Mapa de carpetas
 
@@ -35,7 +35,7 @@ FULVO es una app de micro-juegos de fútbol gamificada (XP, rachas, logros, rang
 
 ```bash
 npm ci                    # instalar
-npm run dev               # dev server (proxy /fotmob incluido)
+npm run dev               # dev server (/api/fotmob incluido)
 npm run build             # build de producción (TIENE que pasar)
 npm run preview           # servir dist/ (para probar la PWA)
 npm run smoke             # smoke test con Playwright (necesita TEST_USER_* en .env.local)

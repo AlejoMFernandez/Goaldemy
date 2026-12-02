@@ -234,7 +234,7 @@ export default {
         setTimeout(() => announceGameLoss(), 100)
       }
       if (this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'football-wordle', totalXp: this.xpEarned, corrects: this.won ? 1 : 0 }).catch(() => {})
+        await awardXpBatch({ gameCode: 'football-wordle', totalXp: this.xpEarned, corrects: this.won ? 1 : 0, sessionId: this.sessionId }).catch(() => {})
       }
       try {
         const snap = await captureLevelSnapshot()

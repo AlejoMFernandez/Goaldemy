@@ -89,16 +89,22 @@ export function subscribeConversation(peerId, handlers) {
   const onInsert = typeof handlers === 'function' ? handlers : handlers?.onInsert
   const onUpdate = typeof handlers === 'object' ? handlers?.onUpdate : undefined
   const channel = supabase.channel(`dm:${peerId || 'all'}`)
-  channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages' }, payload => {
-    const row = payload?.new
-    if (!row || !onInsert) return
-    onInsert(row)
-  })
-  channel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'direct_messages' }, payload => {
-    const row = payload?.new
-    if (!row || !onUpdate) return
-    onUpdate(row)
-  })
+  // Filtro en el servidor: sólo los mensajes de esta conversación (RLS ya
+  // limita a los que me involucran; peerId en sender o recipient = este chat).
+  // Realtime admite un solo filtro por listener: dos listeners por evento.
+  const filters = peerId ? [`sender_id=eq.${peerId}`, `recipient_id=eq.${peerId}`] : [undefined]
+  for (const filter of filters) {
+    channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', ...(filter ? { filter } : {}) }, payload => {
+      const row = payload?.new
+      if (!row || !onInsert) return
+      onInsert(row)
+    })
+    channel.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'direct_messages', ...(filter ? { filter } : {}) }, payload => {
+      const row = payload?.new
+      if (!row || !onUpdate) return
+      onUpdate(row)
+    })
+  }
   channel.subscribe()
   return () => { try { channel.unsubscribe() } catch {} }
 }
