@@ -7,6 +7,11 @@ import { flagUrl } from '../../services/countries';
 import SearchSelect from '../../components/common/SearchSelect.vue';
 import { getAllPlayers, getAllTeams } from '../../services/players';
 import CosmeticsCollection from '../../components/profile/CosmeticsCollection.vue';
+import { normalizeSocialInput, SOCIAL_FIELDS } from '../../services/safe-url';
+import { pushErrorToast } from '../../stores/notifications';
+
+// Mismos topes que el trigger de supabase/pendientes/2026-12-01-perfil-links-seguros.sql
+const PROFILE_LIMITS = { display_name: 40, bio: 280, career: 80 };
 
 let unsubscribeAuth = () => {};
 
@@ -29,6 +34,8 @@ export default {
         instagram_url: '',
       },
       loading: false,
+      linkErrors: {},
+      limits: PROFILE_LIMITS,
       countries: Object.entries(countriesMap).map(([code, name]) => ({ code: code.toLowerCase(), name })).sort((a,b) => a.name.localeCompare(b.name,'es')),
       players: getAllPlayers().map(p => ({ value: p.name, label: p.name })),
       teams: getAllTeams().map(t => ({ value: t.name, label: t.name })),
@@ -46,8 +53,25 @@ export default {
     flagUrl,
     async handleSubmit(){
       try {
+        // Links: sólo https:// del dominio de cada red (si no, no se guarda nada).
+        const errors = {};
+        const payload = { ...this.formData };
+        for (const [field, type] of Object.entries(SOCIAL_FIELDS)) {
+          const r = normalizeSocialInput(type, payload[field]);
+          if (!r.ok) errors[field] = r.error;
+          else payload[field] = r.value || null;
+        }
+        this.linkErrors = errors;
+        const firstError = Object.values(errors)[0];
+        if (firstError) {
+          pushErrorToast(firstError);
+          return;
+        }
+        for (const [k, max] of Object.entries(PROFILE_LIMITS)) {
+          if (typeof payload[k] === 'string') payload[k] = payload[k].trim().slice(0, max);
+        }
         this.loading = true;
-        await updateAuthUserData(this.formData);
+        await updateAuthUserData(payload);
         this.$router.push('/profile');
       } catch (error) {
         console.error('[ProfileEdit] save profile failed:', error)
@@ -109,6 +133,7 @@ export default {
           class="input"
           id="display_name"
           placeholder="Tu nombre"
+          :maxlength="limits.display_name"
           v-model="formData.display_name"
         />
       </div>      
@@ -119,6 +144,7 @@ export default {
           class="input"
           id="bio"
           placeholder="Tu biografía"
+          :maxlength="limits.bio"
           v-model="formData.bio"
         >
         </textarea>
@@ -130,6 +156,7 @@ export default {
           class="input"
           id="career"
           placeholder="Tu carrera"
+          :maxlength="limits.career"
           v-model="formData.career"
         />
       </div>
@@ -159,8 +186,12 @@ export default {
             type="url"
             class="input"
             placeholder="https://www.linkedin.com/in/tuusuario"
+            maxlength="300"
+            autocomplete="url"
+            :aria-invalid="!!linkErrors.linkedin_url"
             v-model="formData.linkedin_url"
           />
+          <p v-if="linkErrors.linkedin_url" class="mt-1 text-xs text-rose-300" role="alert">{{ linkErrors.linkedin_url }}</p>
         </div>
         <div>
           <label for="github" class="label">GitHub</label>
@@ -169,8 +200,12 @@ export default {
             type="url"
             class="input"
             placeholder="https://github.com/tuusuario"
+            maxlength="300"
+            autocomplete="url"
+            :aria-invalid="!!linkErrors.github_url"
             v-model="formData.github_url"
           />
+          <p v-if="linkErrors.github_url" class="mt-1 text-xs text-rose-300" role="alert">{{ linkErrors.github_url }}</p>
         </div>
         <div>
           <label for="xurl" class="label">X (Twitter)</label>
@@ -179,8 +214,12 @@ export default {
             type="url"
             class="input"
             placeholder="https://x.com/tuusuario"
+            maxlength="300"
+            autocomplete="url"
+            :aria-invalid="!!linkErrors.x_url"
             v-model="formData.x_url"
           />
+          <p v-if="linkErrors.x_url" class="mt-1 text-xs text-rose-300" role="alert">{{ linkErrors.x_url }}</p>
         </div>
         <div>
           <label for="instagram" class="label">Instagram</label>
@@ -189,8 +228,12 @@ export default {
             type="url"
             class="input"
             placeholder="https://instagram.com/tuusuario"
+            maxlength="300"
+            autocomplete="url"
+            :aria-invalid="!!linkErrors.instagram_url"
             v-model="formData.instagram_url"
           />
+          <p v-if="linkErrors.instagram_url" class="mt-1 text-xs text-rose-300" role="alert">{{ linkErrors.instagram_url }}</p>
         </div>
       </div>
       <!-- redireccionamos a perfil -->
