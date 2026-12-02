@@ -372,7 +372,7 @@ export default {
           setPendingGuestClaim({ game: 'higher-or-lower', corrects: this.chain, total: this.target, maxStreak: this.maxStreak })
         }
       } else if (this.allowXp && this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'higher-or-lower', totalXp: this.xpEarned, corrects: this.corrects }).catch(() => {})
+        await awardXpBatch({ gameCode: 'higher-or-lower', totalXp: this.xpEarned, corrects: this.corrects, sessionId: this.sessionId }).catch(() => {})
       }
 
       try {

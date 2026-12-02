@@ -18,7 +18,7 @@
  * NOTA: first_correct y ten_correct quedaron `active = false`
  * (supabase/achievements-curation-2.sql) y ya no se evalúan acá.
  */
-import { awardXp } from './xp'
+import { awardXp, detectAndToastLevelUp } from './xp'
 import { supabase } from './supabase'
 import { updateDailyLoginStreak } from './daily-streak'
 
@@ -62,12 +62,75 @@ export async function awardXpForCorrect({ gameCode, amount = 10, attemptIndex = 
   } catch {}
 }
 
-export async function awardXpBatch({ gameCode, totalXp, corrects = 0 }) {
+/**
+ * XP de una partida terminada.
+ *
+ * Con `sessionId` (cliente nuevo, S1): NO cobra en el momento. Deja la XP
+ * pendiente y completeChallengeSession() (game-modes.js) la cobra con
+ * claim_session_xp DESPUÉS de cerrar la partida: el servidor sólo acredita
+ * contra una partida propia, terminada y que no cobró antes, con el tope del
+ * juego (supabase/pendientes/2026-12-01-s1-01-xp-por-partida.sql).
+ * Sin `sessionId` (invitado o juego sin fila en la base): ruta vieja.
+ */
+export async function awardXpBatch({ gameCode, totalXp, corrects = 0, sessionId = null }) {
   if (totalXp <= 0) return
-  try {
-    const gameId = await getGameIdBySlug(gameCode)
-    await awardXp({ amount: totalXp, reason: 'correct_answer', gameId, sessionId: null, meta: { game: gameCode, corrects, batch: true } })
-  } catch {}
+  if (sessionId) {
+    _pendingSessionXp.set(sessionId, { gameCode, baseAmount: totalXp, corrects })
+    // Red de seguridad: si el juego nunca cierra la partida, se cobra igual.
+    clearTimeout(_pendingTimers.get(sessionId))
+    _pendingTimers.set(sessionId, setTimeout(() => { flushSessionXp(sessionId).catch(() => {}) }, 20000))
+  } else {
+    try {
+      const gameId = await getGameIdBySlug(gameCode)
+      await awardXp({ amount: totalXp, reason: 'correct_answer', gameId, sessionId: null, meta: { game: gameCode, corrects, batch: true } })
+    } catch {}
+  }
   try { await updateDailyLoginStreak() } catch {}
   // first_correct y ten_correct quedaron `active = false`: ya no se evalúan acá.
+}
+
+// XP de partidas esperando el cierre (sessionId → { gameCode, baseAmount, corrects })
+const _pendingSessionXp = new Map()
+const _pendingTimers = new Map()
+
+function isMissingRpc(error) {
+  const msg = `${error?.message || ''} ${error?.details || ''}`
+  return error?.code === 'PGRST202' || error?.code === '42883' || /could not find the function|does not exist/i.test(msg)
+}
+
+/**
+ * Cobra la XP pendiente de una partida (si hay). La llama completeChallengeSession
+ * después de cerrar la partida. Degrada con gracia:
+ *  · sin el SQL de S1 (no existe claim_session_xp) → ruta vieja (award_xp / award_game_xp);
+ *  · si la partida no quedó cerrada (falló el UPDATE) → ruta vieja, que con S1
+ *    acepta la partida abierta con las mismas reglas.
+ * @returns {Promise<number|null>} XP acreditada (null si no había nada pendiente)
+ */
+export async function flushSessionXp(sessionId) {
+  const pending = sessionId ? _pendingSessionXp.get(sessionId) : null
+  if (!pending) return null
+  _pendingSessionXp.delete(sessionId)
+  clearTimeout(_pendingTimers.get(sessionId))
+  _pendingTimers.delete(sessionId)
+  const { gameCode, baseAmount, corrects } = pending
+  const meta = { game: gameCode, corrects, batch: true }
+  try {
+    const { data, error } = await supabase.rpc('claim_session_xp', {
+      p_session_id: sessionId,
+      p_base_amount: Math.max(0, Math.round(Number(baseAmount) || 0)),
+      p_meta: meta,
+    })
+    const legacy = error ? isMissingRpc(error) : data?.error === 'not_ended'
+    if (!legacy) {
+      try { await detectAndToastLevelUp() } catch {}
+      return error ? 0 : Number(data?.xp) || 0
+    }
+  } catch {}
+  try {
+    const gameId = await getGameIdBySlug(gameCode)
+    const { data } = await awardXp({ amount: baseAmount, reason: 'correct_answer', gameId, sessionId, meta: { ...meta, session_id: sessionId } })
+    return Number(data?.amount ?? data?.xp) || 0
+  } catch {
+    return 0
+  }
 }

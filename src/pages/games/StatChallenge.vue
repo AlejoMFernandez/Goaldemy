@@ -267,7 +267,7 @@ export default {
           setPendingGuestClaim({ game: 'stat-challenge', corrects: this.corrects, total: 10, maxStreak: this.maxStreak })
         }
       } else if (this.allowXp && this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'stat-challenge', totalXp: this.xpEarned, corrects: this.corrects }).catch(() => {})
+        await awardXpBatch({ gameCode: 'stat-challenge', totalXp: this.xpEarned, corrects: this.corrects, sessionId: this.sessionId }).catch(() => {})
       }
       try {
         await completeChallengeSession(this.sessionId, this.score, this.xpEarned, { maxStreak: this.maxStreak, result, corrects: this.corrects, timeBonus: this.timeBonusInfo, ...this.timedStats() }).catch(() => {})
