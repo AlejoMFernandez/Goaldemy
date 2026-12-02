@@ -109,8 +109,11 @@ const prizes = computed(() => {
             <span class="dot">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="9" r="6" /><path d="M8.5 14L7 22l5-3 5 3-1.5-8" /></svg>
             </span>
-            <span class="at">{{ p.at }}</span>
-            <span class="nm">{{ p.label }}</span>
+          </div>
+        </div>
+        <div class="jg-prz-names">
+          <div v-for="p in prizes" :key="'n' + p.code" class="pn" :class="'is-' + (p.st || 'idle')" aria-hidden="true">
+            <span class="at">{{ p.at }}</span><span class="nm">{{ p.label }}</span>
           </div>
         </div>
       </div>
@@ -191,19 +194,22 @@ const prizes = computed(() => {
 .sq.is-lock { background: rgba(255, 255, 255, .02); border-color: rgba(255, 255, 255, .06); color: #64748b; }
 .jg-prz { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .07); }
 .jg-prz-h { display: flex; justify-content: space-between; gap: 8px; }
-.jg-track { position: relative; height: 92px; margin: 0 26px; }
-.jg-track .rail, .jg-track .fill { position: absolute; left: 0; top: 19px; height: 8px; border-radius: 4px; }
+.jg-track { position: relative; height: 46px; margin: 0 22px; }
+.jg-track .rail, .jg-track .fill { position: absolute; left: 0; top: 16px; height: 8px; border-radius: 4px; }
 .jg-track .rail { right: 0; background: rgba(255, 255, 255, .08); }
 .jg-track .fill { background: linear-gradient(90deg, #4ade80, #fcd34d); transition: width .8s cubic-bezier(.22, 1.2, .36, 1); }
-.md { position: absolute; top: 0; width: 76px; margin-left: -38px; display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
-.md .dot { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: #141a38; border: 3px solid rgba(255, 255, 255, .18); color: #94a3b8; }
-.md .at { font-family: var(--font-bug); font-weight: 800; font-size: 15px; line-height: 1; color: #94a3b8; }
-.md .nm { font-size: 10px; font-weight: 700; line-height: 1.15; color: #94a3b8; }
+.md { position: absolute; top: 0; width: 40px; margin-left: -20px; }
+.md .dot { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #141a38; border: 3px solid rgba(255, 255, 255, .18); color: #94a3b8; }
+.jg-prz-names { display: flex; gap: 4px; }
+.pn { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; }
+.pn .at { font-family: var(--font-bug); font-weight: 800; font-size: 16px; line-height: 1; color: #94a3b8; }
+.pn .nm { font-size: 10px; font-weight: 700; line-height: 1.15; color: #94a3b8; overflow-wrap: anywhere; }
+.pn.is-done .at, .pn.is-done .nm { color: #4ade80; }
+.pn.is-next .at, .pn.is-next .nm { color: #fcd34d; }
 .md.is-done .dot { background: #4ade80; border-color: #86efac; color: #052e16; }
-.md.is-done .at, .md.is-done .nm { color: #4ade80; }
 .md.is-next .dot { background: #fcd34d; border-color: #fde68a; color: #2a1700; animation: md-pulse 1.6s ease infinite; }
-.md.is-next .at, .md.is-next .nm { color: #fcd34d; }
 @keyframes md-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(252, 211, 77, .55); } 50% { box-shadow: 0 0 0 8px rgba(252, 211, 77, 0); } }
+@media (min-width: 560px) { .md { width: 48px; margin-left: -24px; } .md .dot { width: 48px; height: 48px; } .jg-track { height: 52px; } .jg-track .rail, .jg-track .fill { top: 20px; } }
 @media (min-width: 900px) {
   .jg-sum-top { grid-template-columns: auto auto 1fr; }
   .jg-strip { grid-column: auto; grid-template-columns: repeat(min(var(--n), 14), minmax(0, 1fr)); }
