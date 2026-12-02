@@ -2,6 +2,13 @@
 /* Fuentes: self-hosted vía @fontsource, importadas en src/main.js */
 
 @import "tailwindcss";
+/* Las utilidades sólo salen del código de la app: docs/, scripts/ y supabase/
+   tienen clases de planes y moodboards que inflaban el CSS inicial (~25 kB). */
+@source not "../docs";
+@source not "../scripts";
+@source not "../supabase";
+@source not "../android";
+@source not "../brand";
 
 /* Design tokens */
 :root {
