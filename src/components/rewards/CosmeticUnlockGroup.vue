@@ -234,7 +234,9 @@ onBeforeUnmount(() => {
 .cg.ready .cg-slide:not(.on) .cg-info { opacity: .35; }
 .cg-rar { margin: 0; font-family: var(--font-bug); font-weight: 800; text-transform: uppercase; letter-spacing: .12em; font-size: 13px; color: var(--rk); }
 .cg-name { margin: 0; font-family: var(--font-bug); font-weight: 800; text-transform: uppercase; font-size: 21px; line-height: 1.05; color: #fff; text-wrap: balance; overflow-wrap: anywhere; }
-.cg-why { margin: 0; font-size: 13px; line-height: 1.3; color: #c5cbe8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cg-why { margin: 0; font-size: 13px; line-height: 1.35; color: #c5cbe8; text-wrap: pretty; overflow-wrap: anywhere; }
+/* El "por qué" se lee entero sólo en la carta activa; las de los costados no compiten */
+.cg.ready .cg-slide:not(.on) .cg-why { visibility: hidden; }
 .cg-eq { margin-top: 5px; min-height: 44px; min-width: 132px; padding: 0 22px; border-radius: 12px; cursor: pointer;
   font-family: var(--font-bug); font-weight: 800; text-transform: uppercase; letter-spacing: .1em; font-size: 15px;
   color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid color-mix(in srgb, var(--rk) 55%, transparent); }

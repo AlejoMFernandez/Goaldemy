@@ -147,12 +147,16 @@ export default {
     },
     afterRoundResult(result) {
       if (this.mode === 'challenge') {
-        setTimeout(() => this.finishRound(result), result === 'win' ? 1300 : 1600)
+        // El cierre (XP, sesión, nivel) arranca YA, mientras se ve la revelación;
+        // el resumen sale cuando terminan las dos cosas (antes: espera + red + 1,2 s más).
+        this.finishRound(result)
       } else {
         setTimeout(() => this.nextRound(), result === 'win' ? 1300 : 1800)
       }
     },
     async finishRound(result) {
+      const t0 = Date.now()
+      const minReveal = result === 'win' ? 1700 : 2000
       if (result === 'win') setTimeout(() => celebrateGameWin(), 100)
       else setTimeout(() => announceGameLoss(), 100)
 
@@ -161,7 +165,7 @@ export default {
           setPendingGuestClaim({ game: 'who-is', corrects: this.gameWon ? 1 : 0, total: 1, maxStreak: this.maxStreak })
         }
       } else if (this.allowXp && this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'who-is', totalXp: this.xpEarned, corrects: this.corrects }).catch(() => {})
+        await awardXpBatch({ gameCode: 'who-is', totalXp: this.xpEarned, corrects: this.corrects, sessionId: this.sessionId }).catch(() => {})
       }
       try {
         await completeChallengeSession(this.sessionId, this.score, this.xpEarned, { result, maxStreak: this.maxStreak, playerId: this.current?.id })
@@ -176,7 +180,7 @@ export default {
           setTimeout(() => celebrateGameLevelUp(snap.level), 500)
         }
       } catch {}
-      const delayMs = GAME_SCORING['who-is']?.summaryDelayMs ?? 1200
+      const delayMs = Math.max(0, minReveal - (Date.now() - t0))
       setTimeout(() => {
         this.progressShown = this.beforePercent
         this.showSummary = true
@@ -279,7 +283,10 @@ export default {
               </div>
             </div>
             <!-- El nombre recién al revelar: antes estaba en el DOM (opacity 0) desde el arranque y se leía inspeccionando o con un lector de pantalla -->
-            <div class="wi-name" :class="{ on: answered, lost }" :aria-hidden="answered ? undefined : 'true'">{{ answered ? current?.name : '' }}</div>
+            <div v-if="answered" class="wi-name" :class="{ lost }" role="status">
+              <span class="wi-name-k">{{ lost ? 'Era' : '¡Correcto!' }}</span>
+              <span class="wi-name-n">{{ current?.name }}</span>
+            </div>
           </div>
         </Transition>
 
@@ -378,16 +385,21 @@ export default {
 .wi-extra span.on { border: 0; background: #fef3c7; color: #422006; transform: rotate(-3deg); animation: wi-stick 0.45s cubic-bezier(.34,1.56,.64,1); }
 @keyframes wi-stick { from { transform: scale(0) rotate(-12deg); } to { transform: scale(1) rotate(-3deg); } }
 
+/* Nombre revelado: franja a lo ancho de la tarjeta (antes iba encima de la foto, desalineado) */
 .wi-name {
-  position: absolute; left: 12px; width: 96px; bottom: 12px;
-  padding: 14px 4px 6px; border-radius: 0 0 12px 12px; text-align: center;
-  font-family: var(--font-display, inherit); font-size: 16px; line-height: 1.05; text-transform: uppercase; color: #fff;
-  background: linear-gradient(transparent, rgba(0,0,0,.85));
-  opacity: 0; pointer-events: none;
+  grid-column: 1 / -1;
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  margin: 2px -12px -12px; padding: 10px 12px 12px;
+  text-align: center; text-transform: uppercase;
+  background: linear-gradient(180deg, rgba(34, 197, 94, .22), rgba(34, 197, 94, .08));
+  border-top: 1px solid rgba(74, 222, 128, .45);
+  animation: wi-slam 0.45s cubic-bezier(.16,1,.3,1) both;
 }
-.wi-name.on { animation: wi-slam 0.45s cubic-bezier(.16,1,.3,1) forwards; animation-delay: 0.2s; }
-.wi-name.lost { color: #fca5a5; }
-@keyframes wi-slam { from { opacity: 0; transform: scale(2.2); filter: blur(8px); } to { opacity: 1; transform: none; filter: none; } }
+.wi-name-k { font-size: 11px; font-weight: 800; letter-spacing: .14em; color: #86efac; }
+.wi-name-n { font-family: var(--font-display, inherit); font-size: 24px; font-weight: 800; line-height: 1.05; color: #fff; overflow-wrap: anywhere; }
+.wi-name.lost { background: linear-gradient(180deg, rgba(239, 68, 68, .2), rgba(239, 68, 68, .06)); border-top-color: rgba(248, 113, 113, .45); }
+.wi-name.lost .wi-name-k { color: #fca5a5; }
+@keyframes wi-slam { from { opacity: 0; transform: scale(1.25); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
 
 .wi-tried { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 8px; }
 .wi-tried span { font-size: 12.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(239,68,68,.14); color: #fca5a5; text-decoration: line-through; }

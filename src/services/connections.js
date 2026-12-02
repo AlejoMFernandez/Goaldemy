@@ -5,6 +5,22 @@ async function getCurrentUserId() {
   try { const { data } = await supabase.auth.getUser(); return data?.user?.id || null } catch { return null }
 }
 
+// Notificaciones de amistad: por RPC validadas en el servidor
+// (supabase/pendientes/2026-12-01-notificaciones-seguras.sql). Si el SQL todavía
+// no está aplicado (la función no existe), se cae al insert directo de antes.
+function isMissingRpc(error) {
+  const code = String(error?.code || '')
+  const msg = String(error?.message || '')
+  return code === 'PGRST202' || code === '42883' || /could not find the function|does not exist/i.test(msg)
+}
+async function notifyViaRpc(fn, args, legacyInsert) {
+  try {
+    const { error } = await supabase.rpc(fn, args)
+    if (!error) return
+    if (isMissingRpc(error)) await legacyInsert()
+  } catch {}
+}
+
 // Map a row into a state from the perspective of `me`
 function stateFrom(me, row) {
   if (!row) return { state: 'none', row: null }
@@ -40,10 +56,9 @@ export async function sendRequest(toUserId) {
     .insert([{ user_a: me, user_b: toUserId, status: 'pending' }])
     .select('*').single()
   if (error) { pushErrorToast(error.message || 'No se pudo enviar la solicitud'); throw error }
-  try {
-    // Best-effort notification
-    await supabase.from('notifications').insert([{ type: 'connection_request', to_user: toUserId, from_user: me, payload: { connection_id: data.id } }])
-  } catch {}
+  // Best-effort notification
+  await notifyViaRpc('notify_connection_request', { p_connection_id: data.id }, () =>
+    supabase.from('notifications').insert([{ type: 'connection_request', to_user: toUserId, from_user: me, payload: { connection_id: data.id } }]))
   pushSuccessToast('Solicitud enviada')
   return data
 }
@@ -59,14 +74,13 @@ export async function acceptRequest(connectionId) {
     .select('*').single()
   if (error) { throw error }
   // Emitir notificaciones: al solicitante (user_a) y un historial para el aceptante (me)
-  try {
-    if (data?.user_a && data?.user_b) {
-      // Al solicitante: tu solicitud fue aceptada
+  // Al solicitante: "tu solicitud fue aceptada"; al aceptante: historial "agregado como amigo"
+  if (data?.user_a && data?.user_b) {
+    await notifyViaRpc('notify_friend_accepted', { p_connection_id: data.id }, async () => {
       await supabase.from('notifications').insert([{ type: 'friend_accepted', to_user: data.user_a, from_user: data.user_b, payload: { connection_id: data.id } }])
-      // Al aceptante: historial local de "agregado como amigo"
       await supabase.from('notifications').insert([{ type: 'friend_added', to_user: data.user_b, from_user: data.user_a, payload: { connection_id: data.id } }])
-    }
-  } catch {}
+    })
+  }
   
   // Check social butterfly achievement
   try {
@@ -127,19 +141,23 @@ export async function disconnectWith(targetId) {
   if (selErr) throw selErr
   const row = Array.isArray(rows) ? rows[0] : null
   if (!row?.id) return { ok: true } // nothing to do
-  // Prefer delete to truly disconnect
-  const { error: delErr } = await supabase
-    .from('connections')
-    .delete()
-    .eq('id', row.id)
-  if (delErr) throw delErr
-  try {
-    // History notification to both about disconnection; include initiator_id for better wording
-    await supabase.from('notifications').insert([
-      { type: 'friend_removed', to_user: row.user_a, from_user: row.user_b, payload: { connection_id: row.id, initiator_id: me } },
-      { type: 'friend_removed', to_user: row.user_b, from_user: row.user_a, payload: { connection_id: row.id, initiator_id: me } },
-    ])
-  } catch {}
+  // RPC remove_connection: borra y deja el historial friend_removed a los dos (atómico).
+  const { error: rpcErr } = await supabase.rpc('remove_connection', { p_connection_id: row.id })
+  if (rpcErr && !isMissingRpc(rpcErr)) throw rpcErr
+  if (rpcErr) {
+    // SQL todavía sin aplicar: camino viejo (delete + insert best-effort).
+    const { error: delErr } = await supabase
+      .from('connections')
+      .delete()
+      .eq('id', row.id)
+    if (delErr) throw delErr
+    try {
+      await supabase.from('notifications').insert([
+        { type: 'friend_removed', to_user: row.user_a, from_user: row.user_b, payload: { connection_id: row.id, initiator_id: me } },
+        { type: 'friend_removed', to_user: row.user_b, from_user: row.user_a, payload: { connection_id: row.id, initiator_id: me } },
+      ])
+    } catch {}
+  }
   pushSuccessToast('Conexión eliminada')
   return { ok: true }
 }

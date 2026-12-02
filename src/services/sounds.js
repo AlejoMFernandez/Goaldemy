@@ -48,6 +48,15 @@ const SOUND_FILES = {
   forjaChime: '/sounds/forja-chime.mp3',     // campanita al estamparse el nombre
 }
 
+// Qué mp3 existen de verdad en public/sounds/ (se resuelve al compilar, sin
+// pedir nada en runtime). Si un archivo no está, se usa directo el sintetizado
+// en vez de pedirlo y esperar: Vercel devuelve index.html para rutas que no
+// existen, así que el primer sonido de cada tipo llegaba tarde.
+// Para sumar un sonido real alcanza con soltar el mp3 en public/sounds/.
+const PRESENT_SOUND_FILES = new Set(
+  Object.keys(import.meta.glob('/public/sounds/*.mp3')).map(k => k.replace(/^\/public/, ''))
+)
+
 // Sonidos "grandes" (pitazo, ¡PUM!, ¡GOL!, medalla, cartas raras+): nunca dos
 // a la vez. Si llega otro mientras uno está sonando, espera a que libere el
 // candado en vez de sonar encima (ver soundManager.playBig()).
@@ -83,6 +92,7 @@ class SoundManager {
 
     const url = SOUND_FILES[name]
     if (!url) return null
+    if (!PRESENT_SOUND_FILES.has(url)) { this._missing.add(name); return null }
 
     this._loading[name] = fetch(url)
       .then(r => {

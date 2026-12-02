@@ -339,13 +339,23 @@ export async function completeChallengeSession(sessionId, score, xp, metadataPat
     gameId = cur?.game_id || null
     alreadyEnded = !!cur?.ended_at
   } catch (_) {}
-  if (alreadyEnded) return saveSessionMeta(sessionId, metadataPatch, existing)
+  if (alreadyEnded) {
+    try { const { flushSessionXp } = await import('./game-xp'); await flushSessionXp(sessionId) } catch (_) {}
+    return saveSessionMeta(sessionId, metadataPatch, existing)
+  }
   const metadata = { ...(existing || {}), ...(metadataPatch || {}) }
 
   const { error } = await supabase
     .from('game_sessions')
     .update({ score_final: score ?? 0, xp_earned: xp ?? 0, ended_at: new Date().toISOString(), metadata })
     .eq('id', sessionId)
+
+  // XP de la partida (S1): se cobra DESPUÉS de cerrarla, contra esta sesión.
+  // Si el cierre falló, flushSessionXp cae a la ruta vieja (acepta la abierta).
+  try {
+    const { flushSessionXp } = await import('./game-xp')
+    await flushSessionXp(sessionId)
+  } catch (_) {}
 
   if (error) {
     console.error('[completeChallengeSession] Error:', error)

@@ -3,6 +3,20 @@ import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { VitePWA } from 'vite-plugin-pwa'
+import { handleFotmob } from './api/_lib/fotmob-core.js'
+
+// En `npm run dev` / `npm run preview` no hay Vercel Functions: este middleware
+// sirve /api/fotmob con la MISMA lógica (lista blanca, sólo JSON) que api/fotmob.js.
+const fotmobDevApi = {
+  name: 'fulvo-fotmob-api',
+  configureServer(server) { server.middlewares.use('/api/fotmob', fotmobMiddleware) },
+  configurePreviewServer(server) { server.middlewares.use('/api/fotmob', fotmobMiddleware) },
+}
+async function fotmobMiddleware(req, res) {
+  const { status, headers, body } = await handleFotmob({ method: req.method, url: req.originalUrl || req.url })
+  res.writeHead(status, headers)
+  res.end(status === 204 || req.method === 'HEAD' ? undefined : body)
+}
 
 // PWA (vite-plugin-pwa): manifest + service worker con Workbox.
 // El SW se registra a mano en src/main.js (sólo en web, nunca dentro de la app
@@ -38,15 +52,15 @@ const pwa = VitePWA({
     // dataGAMES (~540 kB) entra holgado; subimos el tope por si crece.
     maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
     navigateFallback: '/index.html',
-    // /fotmob/* es un proxy (rewrite de Vercel), no una ruta de la SPA.
-    navigateFallbackDenylist: [/^\/fotmob/],
+    // /api/* son funciones de Vercel (p. ej. /api/fotmob), no rutas de la SPA.
+    navigateFallbackDenylist: [/^\/api\//],
     cleanupOutdatedCaches: true,
     clientsClaim: true,
     skipWaiting: true,
     runtimeCaching: [
       // Datos en vivo: nunca desde cache (auth, saldos, rankings, partidos).
       { urlPattern: ({ url }) => url.hostname.endsWith('supabase.co'), handler: 'NetworkOnly' },
-      { urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/fotmob/'), handler: 'NetworkOnly' },
+      { urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/api/'), handler: 'NetworkOnly' },
       { urlPattern: ({ url }) => url.hostname === 'images.fotmob.com', handler: 'NetworkOnly' },
       // Banderas y fuentes externas: inmutables, cache-first.
       {
@@ -83,23 +97,11 @@ const pwa = VitePWA({
 
 export default defineConfig(() => {
   return {
-    plugins: [vue(), tailwindcss(), pwa],
+    plugins: [vue(), tailwindcss(), pwa, fotmobDevApi],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src')
       }
-    },
-    server: {
-      proxy: {
-        '/fotmob': {
-          target: 'https://www.fotmob.com',
-          changeOrigin: true,
-          rewrite: (path) => path.replace(/^\/fotmob/, ''),
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          },
-        },
-      },
     },
     build: {
       rollupOptions: {

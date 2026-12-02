@@ -69,7 +69,22 @@ initNative(router);
 // servir versiones viejas. Tampoco en dev (el plugin no genera SW en dev).
 if (!isNative() && import.meta.env.PROD && 'serviceWorker' in navigator) {
 	import('virtual:pwa-register')
-		.then(({ registerSW }) => registerSW({ immediate: true }))
+		.then(({ registerSW }) => registerSW({
+			immediate: true,
+			// El navegador sólo busca un sw.js nuevo al navegar: una pestaña o la PWA abierta
+			// quedaban con la versión vieja durante horas. Ahora también se revisa al volver a
+			// la app y cada 30 min (autoUpdate recarga sola cuando hay versión nueva).
+			onRegisteredSW(_url, reg) {
+				if (!reg) return
+				// Nunca en medio de una partida: autoUpdate recarga la página al instalar la versión nueva.
+				const check = () => {
+					if (navigator.onLine === false || location.pathname.startsWith('/games/')) return
+					reg.update().catch(() => {})
+				}
+				setInterval(check, 30 * 60 * 1000)
+				document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check() })
+			},
+		}))
 		.catch(() => { /* sin SW la app anda igual */ });
 }
 

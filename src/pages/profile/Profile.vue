@@ -24,6 +24,7 @@ import { achievementIcon } from '../../services/achievement-icons';
 import { GAME_ART, GAME_POSTER_META, BALL_SVG } from '../../services/game-art';
 import { supabase } from '../../services/supabase';
 import { tap } from '../../services/haptics';
+import { safeSocialUrl } from '../../services/safe-url';
 import { RARITY as ACH_RARITY } from '../../components/achievements/logros-data';
 import AchievementMedal from '../../components/achievements/AchievementMedal.vue';
 import FeaturedAchievementsModal from '../../components/profile/FeaturedAchievementsModal.vue';
@@ -192,10 +193,12 @@ export default {
             this.favPlayerPos = POSITION_LABEL[player?.positionId] || ''
           } catch {}
           const s = []
-          if (this.user?.instagram_url) s.push({ type: 'instagram', url: this.user.instagram_url, label: 'Instagram' })
-          if (this.user?.x_url) s.push({ type: 'x', url: this.user.x_url, label: 'X' })
-          if (this.user?.linkedin_url) s.push({ type: 'linkedin', url: this.user.linkedin_url, label: 'LinkedIn' })
-          if (this.user?.github_url) s.push({ type: 'github', url: this.user.github_url, label: 'GitHub' })
+          // safeSocialUrl: sólo https:// del dominio de cada red (nada de javascript:).
+          const add = (type, raw, label) => { const url = safeSocialUrl(type, raw); if (url) s.push({ type, url, label }) }
+          add('instagram', this.user?.instagram_url, 'Instagram')
+          add('x', this.user?.x_url, 'X')
+          add('linkedin', this.user?.linkedin_url, 'LinkedIn')
+          add('github', this.user?.github_url, 'GitHub')
           this.socials = s
         } catch (e) {
           console.error('[Profile] getPublicProfile exception:', e)
@@ -361,13 +364,13 @@ export default {
       <span class="pf-lvl">NV {{ level }}</span>
       <span class="relative flex-1 h-[18px] rounded-full bg-white/[0.08] border border-white/10 overflow-hidden block" role="progressbar" :aria-valuenow="levelPct" aria-valuemin="0" aria-valuemax="100" :aria-label="`Progreso al nivel ${nextLevel || level}`">
         <span class="pf-xpfill block h-full" :style="{ width: (levelLoading ? 0 : levelPct) + '%' }"></span>
-        <span class="absolute inset-0 grid place-items-center font-bug font-extrabold text-[13px] [text-shadow:0_1px_2px_#000]">{{ levelXpText }}</span>
+        <span class="absolute inset-0 grid place-items-center pt-px font-bug font-extrabold text-[13px] leading-none [text-shadow:0_1px_2px_#000]">{{ levelXpText }}</span>
       </span>
       <span v-if="nextLevel" class="font-bug font-extrabold text-base text-slate-500">{{ nextLevel }}</span>
     </section>
 
     <!-- Medallas: Logros · Rango · Racha (el rango lleva a El camino) -->
-    <section aria-label="Tus números" class="relative mt-4 h-[172px] flex justify-center items-start gap-[23px]">
+    <section aria-label="Tus números" class="relative mt-4 h-[188px] flex justify-center items-start gap-[23px]">
       <component :is="medals[0].to ? 'button' : 'div'" type="button" class="pf-medal mt-[22px]" @click="go(medals[0].to)" :aria-label="`Logros: ${medals[0].value}`">
         <span class="pf-disc w-20 h-20" style="background: radial-gradient(circle at 50% 35%, #c084fc, #7e22ce); box-shadow: 0 8px 24px rgba(168,85,247,0.35)"><span class="pf-big">{{ medals[0].big }}</span></span>
         <span class="text-[11px] text-slate-400">{{ medals[0].label }}</span>
@@ -388,7 +391,7 @@ export default {
     </section>
 
     <!-- Las 4 tarjetas, pegadas al bloque del rango -->
-    <div class="flex flex-col gap-3 -mt-1">
+    <div class="flex flex-col gap-3 mt-1">
       <!-- 1 · Sobre -->
       <section :aria-label="`Sobre ${displayName}`" class="pf-card mx-3.5 flex flex-col gap-2.5">
         <div class="flex items-center gap-2 flex-wrap">
@@ -400,7 +403,7 @@ export default {
             <strong class="font-bug font-extrabold text-base text-white">{{ connectionsLoading ? '–' : friendsCount }}</strong> {{ friendsCount === 1 ? 'amigo' : 'amigos' }}
           </RouterLink>
           <span v-if="socials.length" class="ml-auto flex gap-1.5">
-            <a v-for="s in socials" :key="s.type" :href="s.url" target="_blank" rel="noopener" :aria-label="`${s.label} de ${displayName}`" class="pf-soc">
+            <a v-for="s in socials" :key="s.type" :href="s.url" target="_blank" rel="noopener noreferrer" :aria-label="`${s.label} de ${displayName}`" class="pf-soc">
               <svg v-if="s.type === 'instagram'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.2" cy="6.8" r="0.8" fill="currentColor" /></svg>
               <svg v-else-if="s.type === 'x'" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.5 3h3.2l-7 8 8.3 10h-6.5l-5-6.2L4.8 21H1.6l7.5-8.6L1.2 3h6.6l4.5 5.7zM16.4 19.2h1.8L6.6 4.7H4.7z" /></svg>
               <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1" /></svg>

@@ -394,7 +394,7 @@ export default {
       if (this.mode !== 'challenge') return
 
       if (this.allowXp && this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'once-ideal', totalXp: this.xpEarned, corrects: this.filledCount }).catch(() => {})
+        await awardXpBatch({ gameCode: 'once-ideal', totalXp: this.xpEarned, corrects: this.filledCount, sessionId: this.sessionId }).catch(() => {})
       }
       try {
         await completeChallengeSession(this.sessionId, this.score, this.xpEarned, {
