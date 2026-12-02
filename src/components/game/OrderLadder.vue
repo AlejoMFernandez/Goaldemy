@@ -39,7 +39,17 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:order', 'done'])
 
-const horizontal = computed(() => props.variant === 'team' || props.variant === 'timeline')
+// Celular angosto: la línea de tiempo va vertical (Moodboard 10); en pantallas anchas, horizontal.
+const narrow = ref(typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 639px)').matches : false)
+let mq = null
+const onMq = (e) => { narrow.value = e.matches }
+if (typeof window !== 'undefined' && window.matchMedia) {
+  mq = window.matchMedia('(max-width: 639px)')
+  mq.addEventListener?.('change', onMq)
+}
+onBeforeUnmount(() => mq?.removeEventListener?.('change', onMq))
+const horizontal = computed(() => props.variant === 'team' || (props.variant === 'timeline' && !narrow.value))
+const vline = computed(() => props.variant === 'timeline' && !horizontal.value)
 const n = computed(() => props.order.length)
 // 6+ cartas en fila (Difícil = 7) no entran en un celu de 375 px con el nombre
 // completo: modo "apretado" con apellido solo y letra ≥ 12 px (ver CSS .is-crowded).
@@ -283,8 +293,13 @@ const spread = computed(() => vMax.value - vMin.value)
 </script>
 
 <template>
-  <div class="olad" :class="[`v-${variant}`, { horiz: horizontal, 'is-crowded': crowded, 'is-locked': locked || !!result, 'is-dragging': dragPos != null }]" :style="{ '--n': n }">
-    <div class="olad-ends" aria-hidden="true"><span>{{ startLabel }}</span><span>{{ endLabel }}</span></div>
+  <div class="olad" :class="[`v-${variant}`, { horiz: horizontal, vline, 'is-crowded': crowded, 'is-locked': locked || !!result, 'is-dragging': dragPos != null }]" :style="{ '--n': n }">
+    <div v-if="!horizontal" class="olad-end top" aria-hidden="true">
+      <svg v-if="vline" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+      <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l9 14H3z" /></svg>
+      <span>{{ startLabel }}</span>
+    </div>
+    <div v-else class="olad-ends" aria-hidden="true"><span>{{ startLabel }}</span><span>{{ endLabel }}</span></div>
 
     <div ref="boardEl" class="olad-board" role="listbox" :aria-label="`${startLabel} a ${endLabel}`">
       <!-- regla de la foto de equipo -->
@@ -296,7 +311,7 @@ const spread = computed(() => vMax.value - vMin.value)
           :ref="el => { if (el) cardEls[idx] = el }"
           class="olad-card"
           :class="[verdict[idx] ? 'is-' + verdict[idx] : '', { 'is-picked': picked === pos, 'is-drag': dragPos === pos, 'is-rev': revealed[idx] }]"
-          :style="[cardStyle(pos), variant === 'stairs' ? { '--step': pos } : null]"
+          :style="[cardStyle(pos), { '--i': pos }, variant === 'stairs' ? { '--step': pos } : null]"
           role="option" :aria-selected="picked === pos" tabindex="0"
           :aria-label="`${pos + 1}. ${items[idx]?.name}${revealed[idx] ? ', ' + format(values[idx]) : ''}`"
           @pointerdown="onPointerDown($event, pos)"
@@ -309,9 +324,12 @@ const spread = computed(() => vMax.value - vMin.value)
           <template v-if="variant === 'stairs'">
             <span class="rk">{{ rankAt(pos) }}</span>
             <img :src="items[idx]?.image" :alt="''" class="ph" draggable="false" />
-            <span class="nm">{{ items[idx]?.name }}</span>
-            <b class="val">{{ revealed[idx] ? valueText(idx) : '' }}</b>
-            <i class="bar" aria-hidden="true" :style="{ width: revealed[idx] ? (8 + norm(values[idx]) * 92) + '%' : '0%' }"></i>
+            <span class="who">
+              <span class="nm">{{ items[idx]?.name }}</span>
+              <span v-if="items[idx]?.teamName" class="club"><img v-if="items[idx]?.teamLogo" :src="items[idx].teamLogo" alt="" draggable="false" />{{ items[idx].teamName }}</span>
+            </span>
+            <b v-if="revealed[idx]" class="val flap">{{ valueText(idx) }}</b>
+            <svg v-else-if="!result" class="grip" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" /><circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" /><circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" /></svg>
           </template>
 
           <!-- FOTO DE EQUIPO -->
@@ -325,11 +343,22 @@ const spread = computed(() => vMax.value - vMin.value)
             <b class="val"><template v-if="revealed[idx]">{{ splitVal(valueText(idx))[0] }}<small>{{ splitVal(valueText(idx))[1] }}</small></template><template v-else>?</template></b>
           </template>
 
+          <!-- LÍNEA DE TIEMPO vertical (celular) -->
+          <template v-else-if="vline">
+            <i class="tl-dot" aria-hidden="true"></i>
+            <img :src="items[idx]?.image" :alt="''" class="ph" draggable="false" />
+            <span class="who">
+              <span class="nm">{{ items[idx]?.name }}</span>
+              <span v-if="items[idx]?.teamName" class="club"><img v-if="items[idx]?.teamLogo" :src="items[idx].teamLogo" alt="" draggable="false" />{{ items[idx].teamName }}</span>
+            </span>
+            <b class="val" :class="{ stamp: revealed[idx] }">{{ revealed[idx] ? valueText(idx) : '????' }}</b>
+          </template>
+
           <!-- LÍNEA DE TIEMPO -->
           <template v-else>
             <img :src="items[idx]?.image" :alt="''" class="ph" draggable="false" />
             <span class="nm">{{ cardName(items[idx]) }}</span>
-            <b class="val"><template v-if="revealed[idx]">{{ splitVal(valueText(idx))[0] }}<small>{{ splitVal(valueText(idx))[1] }}</small></template><template v-else>?</template></b>
+            <b class="val" :class="{ stamp: revealed[idx] }"><template v-if="revealed[idx]">{{ splitVal(valueText(idx))[0] }}<small>{{ splitVal(valueText(idx))[1] }}</small></template><template v-else>?</template></b>
           </template>
 
           <span v-if="offBy[idx] && settled" class="off" :title="`Estaba ${offBy[idx]} ${offBy[idx] === 1 ? 'puesto' : 'puestos'} corrida`">↕ {{ offBy[idx] }}</span>
@@ -338,7 +367,7 @@ const spread = computed(() => vMax.value - vMin.value)
       </TransitionGroup>
 
       <!-- eje de la línea de tiempo con los pines -->
-      <div v-if="variant === 'timeline'" class="olad-axis" aria-hidden="true">
+      <div v-if="variant === 'timeline' && horizontal" class="olad-axis" aria-hidden="true">
         <i class="line"></i>
         <span v-for="idx in shown" :key="'pin' + idx" class="pin" :class="[{ in: revealed[idx] }, verdict[idx] ? 'is-' + verdict[idx] : '']" :style="{ left: (4 + (1 - norm(values[idx])) * 92) + '%' }">
           <img :src="items[idx]?.image" alt="" />
@@ -346,8 +375,13 @@ const spread = computed(() => vMax.value - vMin.value)
       </div>
     </div>
 
+    <div v-if="!horizontal" class="olad-end bot" aria-hidden="true">
+      <svg v-if="!vline" width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20L3 6h18z" /></svg>
+      <span>{{ endLabel }}</span>
+    </div>
+
     <p v-if="variant === 'timeline' && settled && spread > 0" class="olad-fact">Entre el más veterano y el más joven hay <b>{{ format(spread) }}</b> de diferencia.</p>
-    <p v-else-if="!result && !locked" class="olad-hint">Arrastrá una carta, o tocá dos para cambiarlas.</p>
+    <p v-else-if="!result && !locked" class="olad-hint">{{ variant === 'team' ? 'Tocá uno y después otro para cambiarlos · o arrastrá' : 'Arrastrá o tocá dos para cambiarlos' }}</p>
   </div>
 </template>
 
@@ -361,7 +395,15 @@ const spread = computed(() => vMax.value - vMin.value)
 .is-locked .olad-card { cursor: default; }
 .is-dragging .olad-card.is-drag { cursor: grabbing; box-shadow: 0 16px 34px rgba(0, 0, 0, .55), 0 0 0 2px #fcd34d; }
 .olad-card:focus-visible { box-shadow: 0 0 0 2px #fcd34d; }
-.olad-card.is-picked { box-shadow: 0 0 0 2px #38bdf8, 0 0 18px rgba(56, 189, 248, .45); }
+.olad-card.is-picked { box-shadow: 0 0 0 2px #fcd34d, 0 12px 26px rgba(0, 0, 0, .45); }
+/* Entrada en cascada (Moodboard 10): nada aparece de golpe */
+.olad-card { animation: olad-deal .5s cubic-bezier(.22, 1.2, .36, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+@keyframes olad-deal { from { opacity: 0; translate: 0 16px; scale: .94; } to { opacity: 1; translate: 0 0; scale: 1; } }
+/* Extremos de las verticales: grandes y claros (Más caro / Más barato) */
+.olad-end { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-family: var(--font-shout); font-weight: 800; font-style: italic; text-transform: uppercase; font-size: 26px; line-height: 1; letter-spacing: .01em; }
+.olad-end.top { color: #fcd34d; }
+.olad-end.bot { color: #8b93b8; }
+.vline .olad-end.bot { color: #a78bfa; }
 .olad-move { transition: transform .55s cubic-bezier(.34, 1.25, .64, 1); }
 .olad-card .tick { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 900; font-size: 12px; animation: olad-pop .35s cubic-bezier(.34, 1.56, .64, 1) both; }
 .olad-card.is-ok .tick { background: #4ade80; color: #052e16; }
@@ -373,17 +415,38 @@ const spread = computed(() => vMax.value - vMin.value)
 @keyframes olad-shake { 20%, 60% { translate: -4px 0; } 40%, 80% { translate: 4px 0; } }
 
 /* ── ESCALERA ── */
-.v-stairs .olad-card { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 7px 12px 7px 8px; border-radius: 12px; border: 1.5px solid rgba(255, 255, 255, .12); background: linear-gradient(90deg, #141a38, #0f1430);
-  margin-left: calc(var(--step, 0) * clamp(4px, 1.6vw, 12px)); }
-.v-stairs .olad-card .rk { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-family: var(--font-bug); font-weight: 800; font-size: 16px; background: rgba(252, 211, 77, .14); color: #fcd34d; }
-.v-stairs .olad-card .ph { flex: none; width: 40px; height: 40px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px rgba(255, 255, 255, .15); pointer-events: none; }
-.v-stairs .olad-card .nm { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.v-stairs .olad-card { overflow: visible; }
-.v-stairs .olad-card .val { flex: none; min-width: 64px; text-align: right; font-family: var(--font-bug); font-weight: 800; font-size: 17px; color: #fde68a; font-variant-numeric: tabular-nums; }
-.v-stairs .olad-card .bar { position: absolute; left: 10px; bottom: 4px; height: 3px; max-width: calc(100% - 20px); border-radius: 3px; background: linear-gradient(90deg, #b45309, #fcd34d); transition: width .6s cubic-bezier(.16, 1, .3, 1); }
-.v-stairs .olad-card.is-ok { border-color: #4ade80; background: linear-gradient(90deg, rgba(74, 222, 128, .14), #0f1430); }
-.v-stairs .olad-card.is-bad { border-color: #ef4444; background: linear-gradient(90deg, rgba(239, 68, 68, .14), #0f1430); }
-@media (max-width: 420px) { .v-stairs .olad-card { min-height: 48px; gap: 8px; } .v-stairs .olad-card .ph { width: 34px; height: 34px; } .v-stairs .olad-card .nm { font-size: 13px; } }
+.v-stairs .olad-card, .olad.vline .olad-card { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 8px 12px 8px 8px; border-radius: 14px; border: 1.5px solid rgba(255, 255, 255, .10); background: linear-gradient(90deg, #18204a, #111735); overflow: visible; }
+.v-stairs .olad-card { margin-left: calc(var(--step, 0) * clamp(4px, 1.6vw, 10px)); }
+.v-stairs .olad-card .rk { flex: none; width: 30px; height: 48px; border-radius: 10px; display: grid; place-items: center; font-family: var(--font-bug); font-weight: 800; font-size: 24px; background: rgba(252, 211, 77, .12); color: #fcd34d; }
+.v-stairs .olad-card .ph, .olad.vline .olad-card .ph { flex: none; width: 48px; height: 48px; border-radius: 12px; object-fit: cover; background: rgba(255, 255, 255, .06); pointer-events: none; }
+.olad-card .who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.v-stairs .olad-card .nm, .olad.vline .olad-card .nm { font-family: var(--font-title, inherit); font-weight: 700; font-size: 16px; line-height: 1.1; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.olad-card .club { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #9aa3c0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.olad-card .club img { width: 16px; height: 16px; object-fit: contain; flex: none; }
+.olad-card .grip { flex: none; color: #5b6388; }
+.v-stairs .olad-card .val { flex: none; font-family: var(--font-bug); font-weight: 800; font-size: 18px; font-variant-numeric: tabular-nums; }
+/* Precio tipo cartel de aeropuerto: se da vuelta al revelarse */
+.v-stairs .olad-card .val.flap { padding: 5px 10px; border-radius: 8px; background: #000; color: #fcd34d; letter-spacing: .04em; animation: olad-flap .55s cubic-bezier(.22, 1.2, .36, 1) both; }
+@keyframes olad-flap { 0% { transform: rotateX(90deg); } 60% { transform: rotateX(-12deg); } 100% { transform: rotateX(0); } }
+.v-stairs .olad-card.is-ok, .olad.vline .olad-card.is-ok { border-color: #4ade80; background: linear-gradient(90deg, rgba(74, 222, 128, .14), #111735); }
+.v-stairs .olad-card.is-bad, .olad.vline .olad-card.is-bad { border-color: #ef4444; background: linear-gradient(90deg, rgba(239, 68, 68, .14), #111735); }
+@media (max-width: 420px) { .v-stairs .olad-card, .olad.vline .olad-card { min-height: 60px; gap: 8px; } .v-stairs .olad-card .ph, .olad.vline .olad-card .ph { width: 44px; height: 44px; } .v-stairs .olad-card .nm, .olad.vline .olad-card .nm { font-size: 15px; } }
+
+/* ── LÍNEA DE TIEMPO vertical (celular) ── */
+.olad.vline .olad-board { padding-left: 40px; }
+.olad.vline .olad-board::before { content: ""; position: absolute; left: 14px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: linear-gradient(180deg, #fcd34d, #a78bfa); }
+.olad.vline .olad-card .tl-dot { position: absolute; left: -34px; top: 50%; width: 18px; height: 18px; margin-top: -9px; border-radius: 50%; background: #0b1024; border: 3px solid rgba(255, 255, 255, .35); }
+.olad.vline .olad-card.is-picked .tl-dot, .olad.vline .olad-card.is-drag .tl-dot { border-color: #fcd34d; }
+.olad.vline .olad-card.is-ok .tl-dot { border-color: #4ade80; } .olad.vline .olad-card.is-bad .tl-dot { border-color: #ef4444; }
+.olad.vline .olad-card .val { flex: none; font-family: var(--font-bug); font-weight: 800; font-size: 20px; letter-spacing: .06em; color: rgba(255, 255, 255, .35); font-variant-numeric: tabular-nums; }
+.olad.vline .olad-card .nm { display: block; width: auto; min-height: 0; text-align: left; -webkit-line-clamp: unset; }
+.olad.vline .olad-card .val { display: block; min-height: 0; line-height: 1.1; }
+.olad.vline .olad-card .val.stamp { color: #0b1024; font-size: 18px; }
+/* Sello con el dato al revelar */
+.olad-card .val.stamp { color: #0b1024; background: #f1f5f9; padding: 4px 10px; border-radius: 8px; letter-spacing: 0; box-shadow: 0 6px 14px rgba(0, 0, 0, .4); animation: olad-stamp .5s cubic-bezier(.22, 1.2, .36, 1) both; }
+.v-timeline.horiz .olad-card .val.stamp { display: grid; color: #0b1024; }
+.olad-card .val.stamp small { color: #475569; }
+@keyframes olad-stamp { 0% { opacity: 0; transform: scale(2) rotate(-12deg); } 60% { opacity: 1; transform: scale(.92) rotate(-5deg); } 100% { transform: scale(1) rotate(-4deg); } }
 
 /* ── FOTO DE EQUIPO ── */
 .v-team .olad-board { padding-left: 22px; background: linear-gradient(180deg, rgba(16, 185, 129, .08), rgba(16, 185, 129, .02)); border-radius: 14px; padding-top: 10px; padding-bottom: 6px; }
@@ -391,8 +454,8 @@ const spread = computed(() => vMax.value - vMin.value)
 .olad-ruler i { display: block; height: 2px; background: rgba(94, 234, 212, .5); }
 .olad-ruler i:nth-child(odd) { width: 60%; margin-left: 40%; }
 .v-team .olad-list { align-items: flex-end; min-height: calc(clamp(150px, 34vw, 220px) + 64px); }
-.v-team .olad-card { flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 4px; padding: 4px 2px 6px; border-radius: 12px; border: 1.5px solid transparent; }
-.v-team .olad-card.is-picked, .v-team .olad-card:focus-visible { border-color: #38bdf8; }
+.v-team .olad-card { flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 4px; padding: 6px 2px 8px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, .08); background: rgba(7, 10, 26, .35); }
+.v-team .olad-card.is-picked, .v-team .olad-card:focus-visible { border-color: #fcd34d; background: rgba(252, 211, 77, .10); box-shadow: none; }
 .v-team .fig { --h: .72; position: relative; width: min(100%, 64px); height: calc(clamp(150px, 34vw, 220px) * var(--h)); display: flex; flex-direction: column; align-items: center; transition: height .7s cubic-bezier(.34, 1.3, .64, 1); }
 .v-team .fig .head { flex: none; width: 70%; aspect-ratio: 1; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); pointer-events: none; }
 .v-team .fig .body { flex: 1; width: 62%; margin-top: 3px; border-radius: 12px 12px 4px 4px; background: linear-gradient(180deg, #2dd4bf, #0f766e); }
@@ -440,7 +503,7 @@ const spread = computed(() => vMax.value - vMin.value)
 .olad-hint { margin: 0; text-align: center; font-size: 12px; color: #5b6388; }
 
 @media (prefers-reduced-motion: reduce) {
-  .olad-card, .olad-move, .v-team .fig, .olad-axis .pin { transition: none !important; }
-  .olad-card .tick, .olad-card .off, .olad-card.is-bad { animation: none !important; }
+  .olad-card, .olad-card .val, .olad-move, .v-team .fig, .olad-axis .pin { transition: none !important; }
+  .olad-card, .olad-card .val, .olad-card .tick, .olad-card .off, .olad-card.is-bad { animation: none !important; }
 }
 </style>

@@ -11,10 +11,11 @@ import { getGameMetadata, gameSummaryBlurb } from '../../services/games'
 import GamePreviewModal from '../../components/game/GamePreviewModal.vue'
 import GameSummaryPopup from '../../components/game/GameSummaryPopup.vue'
 import OrderLadder from '../../components/game/OrderLadder.vue'
+import ScoreBug from '../../components/game/ScoreBug.vue'
 
 export default {
   name: 'HeightOrder',
-  components: { GameShell, GamePreviewModal, GameSummaryPopup, OrderLadder },
+  components: { GameShell, GamePreviewModal, GameSummaryPopup, OrderLadder, ScoreBug },
   computed: {
     // 20 puntos por jugador en su lugar: el máximo depende de cuántos son (3/5/7)
     maxScore() { return ((this.items?.length || this.difficultyConfig?.itemCount || 5) * 20) },
@@ -249,12 +250,6 @@ export default {
 
 <template>
   <GameShell title="Ordenar por altura" :backPath="backPath()">
-    <template #stat>
-      <div class="inline-flex items-center gap-2 rounded-lg bg-slate-800/70 border border-white/12 px-2.5 py-1 shadow-lg shadow-black/20">
-        <span class="text-slate-400 text-[10px] uppercase tracking-wider font-semibold">Puntaje</span>
-        <span class="font-display text-white font-bold text-base leading-none">{{ score }}/{{ maxScore }}</span>
-      </div>
-    </template>
     <GamePreviewModal
       :open="overlayOpen && mode === 'challenge' && !reviewMode"
       gameName="Ordenar por altura"
@@ -266,9 +261,10 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="space-y-4 w-full max-w-2xl">
+    <div class="space-y-4 w-full max-w-2xl mx-auto self-start mt-3">
 
-      <div class="relative surface-solid p-4 sm:p-6 ring-1 ring-white/5" ref="confettiHost">
+      <div class="relative space-y-4" ref="confettiHost">
+        <ScoreBug :timed="false" :corrects="corrects" :target="slots.length || 5" :xp="xpEarned" />
         <OrderLadder
           v-if="items.length && slots.length === items.length && slots.every(x => x != null)"
           :key="items.map(p => p.id).join()"
@@ -285,12 +281,7 @@ export default {
           @done="onLadderDone"
         />
 
-        <div class="mt-4 flex items-center justify-center">
-          <button @click="check" :disabled="locked || !items.length"
-                  class="rounded-full bg-gradient-to-r from-amber-500 to-amber-600 hover:brightness-110 border border-white/10 text-slate-900 px-6 py-2.5 text-sm font-bold shadow-lg shadow-amber-500/25 disabled:opacity-40 disabled:shadow-none transition-all active:scale-95">
-            Comprobar
-          </button>
-        </div>
+        <button v-if="!ladderResult" @click="check" :disabled="locked || !items.length" class="fv-cta">Sacar la foto</button>
 
         <GameSummaryPopup
           :show="showSummary && mode==='challenge'"

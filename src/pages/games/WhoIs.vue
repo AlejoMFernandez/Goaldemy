@@ -232,7 +232,7 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="w-full max-w-md mx-auto self-start mt-3">
+    <div class="w-full max-w-md lg:max-w-5xl mx-auto self-start mt-3">
 
       <div v-if="loading" class="text-center text-slate-300 py-12">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-300"></div>
@@ -248,54 +248,64 @@ export default {
           :xp="xpEarned"
         />
 
+        <div class="wi-layout">
         <Transition name="round-fade" mode="out-in">
-          <div :key="roundKey" ref="card" class="wi-card">
-            <div class="wi-sil" :class="{ lit }">
+          <div :key="roundKey" ref="card" class="wi-stage" :class="{ lit, lost: answered && lost }">
+            <div class="wi-sil">
               <img
                 v-if="current"
                 :src="current.image"
                 :alt="lit ? current.name : 'Jugador misterioso'"
-                :style="{ filter: lit ? 'none' : 'brightness(0) opacity(.55)' }"
+                :style="{ filter: lit ? 'none' : 'brightness(0) opacity(.6)' }"
                 draggable="false" @dragstart.prevent @contextmenu.prevent
               />
-              <span v-if="!lit" class="wi-q">?</span>
+              <span v-if="!lit" class="wi-q" aria-hidden="true">?</span>
               <i v-if="lit" class="wi-sweep"></i>
             </div>
-            <div class="wi-data">
-              <div v-if="current" class="wi-row">
-                <img v-if="teamLogoSrc()" :src="teamLogoSrc()" alt="" class="wi-crest" />
-                <span class="wi-t">{{ current.teamName }}</span>
-              </div>
-              <div v-if="current" class="wi-row">
-                <img v-if="flagSrc()" :src="flagSrc()" alt="" class="wi-flag" />
-                <span class="wi-t">{{ countryLabel() }}</span>
-              </div>
-              <div v-if="current" class="wi-row">
-                <span class="wi-pos">{{ posBadge() }}</span>
-              </div>
-              <div class="wi-extra">
-                <span :class="{ on: hintsShown.includes('age') }">{{ hintText('age') }}</span>
-                <span :class="{ on: hintsShown.includes('shirt') }">{{ hintText('shirt') }}</span>
-              </div>
+            <!-- Las 3 pistas principales, grandes y pegadas sobre la foto -->
+            <div v-if="current" class="wi-chip tl wi-deal" style="--d: .1s">
+              <img v-if="teamLogoSrc()" :src="teamLogoSrc()" alt="" class="wi-crest" />
+              <span class="wi-t">{{ current.teamName }}</span>
+            </div>
+            <div v-if="current" class="wi-chip tr wi-deal" style="--d: .2s">
+              <img v-if="flagSrc()" :src="flagSrc()" alt="" class="wi-flag" />
+              <span class="wi-t">{{ countryLabel() }}</span>
+            </div>
+            <div v-if="current" class="wi-pos wi-deal" style="--d: .3s">{{ posBadge() }}</div>
+            <div v-if="hintsShown.length && !answered" :key="hintsShown.length" class="wi-sticker" role="status">
+              <span class="k">Pista nueva</span>
+              <b>{{ hintText(hintsShown[hintsShown.length - 1]) }}</b>
             </div>
             <!-- El nombre recién al revelar: antes estaba en el DOM (opacity 0) desde el arranque y se leía inspeccionando o con un lector de pantalla -->
             <div v-if="answered" class="wi-name" :class="{ lost }" role="status">
-              <span class="wi-name-k">{{ lost ? 'Era' : '¡Correcto!' }}</span>
+              <span class="wi-name-k">{{ lost ? 'Era' : '¡Es él!' }}</span>
               <span class="wi-name-n">{{ current?.name }}</span>
             </div>
           </div>
         </Transition>
 
-        <div v-if="!answered" class="mt-1">
-          <PlayerSearch ref="search" :show-team="false" @pick="onPick" />
+        <div class="wi-side">
+          <div class="wi-extra">
+            <span :class="{ on: hintsShown.includes('age') }">
+              <svg v-if="!hintsShown.includes('age')" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+              {{ hintText('age') }}
+            </span>
+            <span :class="{ on: hintsShown.includes('shirt') }">
+              <svg v-if="!hintsShown.includes('shirt')" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+              {{ hintText('shirt') }}
+            </span>
+          </div>
           <div v-if="tried.length" class="wi-tried">
-            <span v-for="p in tried" :key="p.id">{{ p.name }}</span>
+            <span class="k">Probaste</span>
+            <span v-for="p in tried" :key="p.id" class="n">{{ p.name }}</span>
+          </div>
+          <div v-if="!answered" class="wi-search">
+            <PlayerSearch ref="search" :show-team="false" @pick="onPick" />
+          </div>
+          <div v-else-if="mode !== 'challenge'" class="text-center">
+            <button class="fv-cta fv-cta--ghost" @click="nextRound">Otro jugador</button>
           </div>
         </div>
-        <div v-else-if="mode !== 'challenge'" class="text-center">
-          <button class="rounded-full bg-white/10 hover:bg-white/15 border border-white/15 px-5 py-2 text-sm text-slate-200 transition" @click="nextRound">
-            Otro jugador
-          </button>
         </div>
 
         <GameSummaryPopup
@@ -334,69 +344,57 @@ export default {
   transform: translateY(6px) scale(0.99);
 }
 
-.wi-card {
-  position: relative;
-  width: 100%;
-  display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  gap: 12px;
-  padding: 12px;
-  border-radius: 16px;
-  background: linear-gradient(160deg, #1f2a5e, #0b1024);
-  border: 2px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.45);
-  overflow: hidden;
-}
-@media (max-width: 400px) {
-  .wi-card { grid-template-columns: 92px minmax(0, 1fr); }
-}
-
-.wi-sil {
-  position: relative;
-  aspect-ratio: 3 / 4;
-  border-radius: 12px;
-  overflow: hidden;
-  background: radial-gradient(circle at 50% 30%, #2d3a7c, #0b1024);
-}
-.wi-sil img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: filter 0.5s; user-select: none; }
-.wi-sil .wi-q { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-display, inherit); font-size: 40px; font-weight: 800; color: rgba(255, 255, 255, 0.3); }
-.wi-sweep {
-  position: absolute; inset: -20%;
-  background: linear-gradient(105deg, transparent 40%, rgba(255,255,255,.75) 50%, transparent 60%);
-  transform: translateX(-120%);
-  pointer-events: none;
-  animation: wi-sweep 0.8s ease-out;
-}
+/* Moodboard 10: escenario grande con la silueta y las 3 pistas pegadas encima */
+.wi-layout { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 1024px) { .wi-layout { display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr); gap: 28px; align-items: start; } }
+.wi-stage { position: relative; height: 300px; border-radius: 22px; overflow: hidden; background: radial-gradient(70% 60% at 50% 35%, #2a3470, #0c1230); border: 1.5px solid rgba(255, 255, 255, .1); box-shadow: 0 16px 36px rgba(0, 0, 0, .45); transition: border-color .4s, box-shadow .4s; }
+.wi-stage.lit { border-color: rgba(74, 222, 128, .6); box-shadow: 0 0 50px rgba(74, 222, 128, .2); }
+.wi-stage.lost { border-color: rgba(248, 113, 113, .5); box-shadow: none; }
+@media (min-width: 1024px) { .wi-stage { height: 520px; border-radius: 26px; } }
+.wi-sil { position: absolute; left: 50%; top: 54px; bottom: 0; width: min(62%, 300px); transform: translateX(-50%); }
+.wi-sil img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: filter .6s; user-select: none; -webkit-mask-image: linear-gradient(180deg, #000 75%, transparent); mask-image: linear-gradient(180deg, #000 75%, transparent); }
+.wi-sil .wi-q { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 110px; color: rgba(252, 211, 77, .9); text-shadow: 0 6px 30px rgba(0, 0, 0, .6); }
+.wi-sweep { position: absolute; inset: -20%; background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .75) 50%, transparent 60%); transform: translateX(-120%); pointer-events: none; animation: wi-sweep .8s ease-out; }
 @keyframes wi-sweep { to { transform: translateX(120%); } }
 
-.wi-data { display: grid; gap: 7px; align-content: center; min-width: 0; }
-.wi-row { display: flex; align-items: center; gap: 9px; min-width: 0; font-weight: 800; text-transform: uppercase; font-size: 16px; letter-spacing: 0.02em; color: #eef1ff; }
-.wi-crest { width: 26px; height: 26px; object-fit: contain; flex: none; }
+.wi-chip { position: absolute; top: 12px; max-width: calc(50% - 18px); display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 7px; border-radius: 14px; background: rgba(7, 10, 26, .75); border: 1px solid rgba(255, 255, 255, .12); backdrop-filter: blur(4px); }
+.wi-chip.tl { left: 12px; } .wi-chip.tr { right: 12px; }
+.wi-crest { width: 30px; height: 30px; object-fit: contain; flex: none; }
 .wi-flag { width: 30px; height: 20px; object-fit: cover; border-radius: 3px; flex: none; }
-.wi-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wi-pos { font-weight: 400; font-size: 15px; background: #fff; color: #0b1024; padding: 2px 10px; border-radius: 6px; font-weight: 800; }
-
-.wi-extra { display: flex; gap: 6px; flex-wrap: wrap; }
-.wi-extra span { font-weight: 800; text-transform: uppercase; font-size: 12px; padding: 3px 9px; border-radius: 6px; border: 1.5px dashed rgba(255, 255, 255, 0.2); color: #5b6388; }
-.wi-extra span.on { border: 0; background: #fef3c7; color: #422006; transform: rotate(-3deg); animation: wi-stick 0.45s cubic-bezier(.34,1.56,.64,1); }
-@keyframes wi-stick { from { transform: scale(0) rotate(-12deg); } to { transform: scale(1) rotate(-3deg); } }
-
-/* Nombre revelado: franja a lo ancho de la tarjeta (antes iba encima de la foto, desalineado) */
-.wi-name {
-  grid-column: 1 / -1;
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  margin: 2px -12px -12px; padding: 10px 12px 12px;
-  text-align: center; text-transform: uppercase;
-  background: linear-gradient(180deg, rgba(34, 197, 94, .22), rgba(34, 197, 94, .08));
-  border-top: 1px solid rgba(74, 222, 128, .45);
-  animation: wi-slam 0.45s cubic-bezier(.16,1,.3,1) both;
+.wi-t { font-family: var(--font-title, inherit); font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
+.wi-pos { position: absolute; left: 12px; bottom: 14px; padding: 6px 14px; border-radius: 14px; background: #fcd34d; color: #2a1700; font-family: var(--font-bug); font-weight: 800; font-size: 22px; line-height: 1; }
+@media (min-width: 1024px) {
+  .wi-chip { top: 20px; gap: 14px; padding: 12px 18px 12px 12px; border-radius: 18px; }
+  .wi-chip.tl { left: 20px; } .wi-chip.tr { right: 20px; }
+  .wi-crest { width: 60px; height: 60px; } .wi-flag { width: 60px; height: 40px; border-radius: 6px; }
+  .wi-t { font-size: 24px; }
+  .wi-pos { left: 20px; bottom: 22px; font-size: 32px; padding: 8px 18px; }
+  .wi-sil { top: 110px; }
 }
-.wi-name-k { font-size: 11px; font-weight: 800; letter-spacing: .14em; color: #86efac; }
-.wi-name-n { font-family: var(--font-display, inherit); font-size: 24px; font-weight: 800; line-height: 1.05; color: #fff; overflow-wrap: anywhere; }
-.wi-name.lost { background: linear-gradient(180deg, rgba(239, 68, 68, .2), rgba(239, 68, 68, .06)); border-top-color: rgba(248, 113, 113, .45); }
-.wi-name.lost .wi-name-k { color: #fca5a5; }
-@keyframes wi-slam { from { opacity: 0; transform: scale(1.25); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+.wi-deal { animation: wi-deal .5s cubic-bezier(.22, 1.2, .36, 1) both; animation-delay: var(--d, 0s); }
+@keyframes wi-deal { from { opacity: 0; transform: translateY(14px) scale(.9) rotate(-2deg); } to { opacity: 1; transform: none; } }
+.wi-sticker { position: absolute; right: 14px; bottom: 16px; padding: 7px 12px; border-radius: 10px; background: #f1f5f9; color: #0b1024; box-shadow: 0 6px 16px rgba(0, 0, 0, .4); transform: rotate(-6deg); animation: wi-stick .5s cubic-bezier(.22, 1.2, .36, 1) both; }
+.wi-sticker .k { display: block; font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #475569; }
+.wi-sticker b { font-family: var(--font-bug); font-weight: 800; font-size: 22px; line-height: 1; }
+@keyframes wi-stick { 0% { opacity: 0; transform: scale(2.2) rotate(-14deg); } 60% { opacity: 1; transform: scale(.92) rotate(-6deg); } 100% { transform: scale(1) rotate(-6deg); } }
 
-.wi-tried { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 8px; }
-.wi-tried span { font-size: 12.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(239,68,68,.14); color: #fca5a5; text-decoration: line-through; }
+.wi-side { display: flex; flex-direction: column; gap: 12px; }
+.wi-extra { display: flex; gap: 8px; }
+.wi-extra span { flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 12px; font-weight: 800; text-transform: uppercase; font-size: 12px; letter-spacing: .08em; border: 1px dashed rgba(255, 255, 255, .15); color: #8b93b8; background: rgba(255, 255, 255, .03); }
+.wi-extra span.on { border: 1px solid rgba(252, 211, 77, .35); background: rgba(252, 211, 77, .12); color: #fde68a; font-family: var(--font-bug); font-size: 18px; letter-spacing: 0; text-transform: none; }
+
+/* Nombre revelado: franja a lo ancho, abajo del escenario */
+.wi-name { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: linear-gradient(90deg, #16a34a, #15803d); animation: wi-slam .45s cubic-bezier(.16, 1, .3, 1) both; z-index: 2; }
+.wi-name-k { flex: none; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 16px; text-transform: uppercase; padding: 4px 8px; border-radius: 6px; background: #bbf7d0; color: #052e16; }
+.wi-name-n { font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 28px; line-height: 1; text-transform: uppercase; color: #fff; overflow-wrap: anywhere; }
+@media (min-width: 1024px) { .wi-name { padding: 18px 24px; } .wi-name-n { font-size: 44px; } .wi-name-k { font-size: 22px; } }
+.wi-name.lost { background: linear-gradient(90deg, #b91c1c, #7f1d1d); }
+.wi-name.lost .wi-name-k { background: #fecaca; color: #450a0a; }
+@keyframes wi-slam { from { opacity: 0; transform: translateY(100%); } to { opacity: 1; transform: none; } }
+
+.wi-tried { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wi-tried .k { font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #8b93b8; }
+.wi-tried .n { position: relative; font-size: 14px; font-weight: 700; padding: 6px 12px; border-radius: 10px; background: rgba(248, 113, 113, .12); color: #fca5a5; }
+.wi-tried .n::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; background: #f87171; transform: rotate(-4deg); }
+@media (prefers-reduced-motion: reduce) { .wi-deal, .wi-sticker, .wi-name, .wi-sweep { animation: none; } }
 </style>
