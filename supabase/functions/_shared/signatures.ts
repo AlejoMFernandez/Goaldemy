@@ -133,7 +133,7 @@ export function mercadoPagoEventId(body: any, type: string, dataId: string, requ
 
 // ─── Validación de lo que devuelve el proveedor ─────────────────────
 
-export type MpPaymentRef = { user_id?: string; product_id?: string; plan_slug?: string }
+export type MpPaymentRef = { user_id?: string; product_id?: string; plan_slug?: string; period?: string; kind?: string }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isUuid = (s: unknown) => typeof s === 'string' && UUID_RE.test(s)
 
@@ -182,6 +182,28 @@ export function checkMercadoPagoPreapproval(
   if (!expected) return fail('plan_without_price')
   const amount = Math.round(Number(ar.transaction_amount || 0) * 100)
   if (!(amount >= expected)) return fail('amount_too_low')
+  return OK
+}
+
+/**
+ * Plan PRO pagado como pago único (Checkout Pro, external_reference.kind = 'plan_pass'):
+ * monto, moneda e ítem contra el plan. `plan` = fila de plans (centavos de ARS).
+ */
+export function checkMercadoPagoPlanPass(
+  pay: any, plan: { slug: string; price_ars: number | null; price_ars_annual?: number | null } | null, ref: MpPaymentRef,
+): Check {
+  if (!isUuid(ref.user_id)) return fail('bad_user_ref')
+  if (ref.kind !== 'plan_pass') return fail('not_a_plan_pass')
+  if (!plan || plan.slug !== ref.plan_slug) return fail('unknown_plan')
+  if (pay?.status !== 'approved') return fail('not_approved')
+  if (pay?.currency_id !== 'ARS') return fail('bad_currency')
+  const annual = ref.period === 'annual'
+  const expected = annual ? plan.price_ars_annual : plan.price_ars
+  if (!expected) return fail('plan_without_price')
+  const paid = Math.round(Number(pay?.transaction_amount || 0) * 100)
+  if (!(paid >= expected)) return fail('amount_too_low')
+  const itemId = pay?.additional_info?.items?.[0]?.id
+  if (itemId != null && String(itemId) !== `${plan.slug}-${annual ? '12m' : '1m'}`) return fail('item_mismatch')
   return OK
 }
 

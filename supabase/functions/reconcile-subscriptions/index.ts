@@ -70,6 +70,8 @@ serve(async (req) => {
 
     for (const row of rows || []) {
       if (!row.provider_subscription_id) continue
+      // Pases de pago único (Checkout Pro): no hay preapproval que conciliar.
+      if (row.provider_subscription_id.startsWith('pass:')) continue
       localIds.add(`${row.provider}:${row.provider_subscription_id}`)
       const localActive = row.status === 'active' && (!row.current_period_end || Date.parse(row.current_period_end) > Date.now())
       const base = {

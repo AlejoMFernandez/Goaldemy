@@ -7,11 +7,15 @@ import { invalidatePlanCache } from './premium'
  * por la tienda (services/iap.js) — Apple no permite mandar a pagar afuera.
  * period: 'monthly' | 'annual'.
  */
-export async function startCheckout(planSlug, provider = 'mercadopago', billingEmail = null, period = 'monthly') {
+// mode: 'auto' = suscripción con débito automático (preapproval; MP exige el mail exacto
+// de la cuenta que paga) · 'once' = pago único de 1 o 12 meses (Checkout Pro: cualquier
+// cuenta de MP, tarjeta o efectivo; no se renueva solo).
+export async function startCheckout(planSlug, provider = 'mercadopago', billingEmail = null, period = 'monthly', mode = 'auto') {
   const { id } = getAuthUser() || {}
   if (!id) throw new Error('No autenticado')
 
   const body = { plan_slug: planSlug, provider, period }
+  if (mode === 'once') body.mode = 'once'
   if (billingEmail) body.billing_email = billingEmail
 
   const { data, error } = await supabase.functions.invoke('create-checkout', {

@@ -27,7 +27,7 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts'
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import {
   verifyStripeSignature, verifyMercadoPagoSignature, mercadoPagoEventId, parseRef,
-  checkMercadoPagoPayment, checkMercadoPagoPreapproval, stripeFullyRefunded, mercadoPagoFullyRefunded, isUuid,
+  checkMercadoPagoPayment, checkMercadoPagoPreapproval, checkMercadoPagoPlanPass, stripeFullyRefunded, mercadoPagoFullyRefunded, isUuid,
 } from '../_shared/signatures.ts'
 
 const corsHeaders = {
@@ -542,6 +542,8 @@ async function handleMercadoPagoPayment(paymentId: string) {
   const ref = parseRef(pay.external_reference)
   const tx = `mp:${paymentId}`
 
+  if (ref.kind === 'plan_pass') { await handlePlanPassPayment(paymentId, pay, ref); return }
+
   if (!ref.product_id) {
     if (!['refunded', 'charged_back'].includes(pay.status) && !mercadoPagoFullyRefunded(pay)) return
     const preId = await preapprovalIdOfPayment(pay, ref)
@@ -579,4 +581,44 @@ async function handleMercadoPagoPayment(paymentId: string) {
   })
   if (error) throw new Error(`iap_grant_product: ${error.message}`)
   if (data && data.ok === false) throw new Error(`iap_grant_product: ${data.error}`)
+}
+
+/**
+ * Plan PRO pagado como pago único de 1 o 12 meses (Checkout Pro, kind 'plan_pass').
+ *  • aprobado → plan activo SIN renovación automática; si ya tenía días pagos, se suman
+ *    al final. Idempotente: el mismo pago (`pass:<id>`) nunca extiende dos veces.
+ *  • reembolso total / contracargo → plan fuera (payment_revoke_subscription).
+ */
+async function handlePlanPassPayment(paymentId: string, pay: any, ref: { user_id?: string; plan_slug?: string; period?: string; kind?: string }) {
+  const providerId = `pass:${paymentId}`
+  if (pay.status === 'refunded' || mercadoPagoFullyRefunded(pay) || (pay.status === 'charged_back' && pay.status_detail !== 'reimbursed')) {
+    await revokeSubscription('mercadopago', providerId, pay.status === 'charged_back' ? 'chargeback' : 'refund',
+      { payment: paymentId, detail: pay.status_detail })
+    return
+  }
+  if (pay.status !== 'approved') { console.log(`MP pase ${paymentId} status ${pay.status}: sin acción`); return }
+
+  const { data: plan } = await admin().from('plans').select('slug, price_ars, price_ars_annual').eq('slug', String(ref.plan_slug || '')).maybeSingle()
+  const check = checkMercadoPagoPlanPass(pay, plan, ref)
+  if (!check.ok) {
+    console.error(`MP pase ${paymentId} rechazado (${check.reason}): ${pay.transaction_amount} ${pay.currency_id} ${ref.plan_slug}`)
+    return
+  }
+
+  const { data: cur } = await admin().from('subscriptions')
+    .select('provider_subscription_id, status, current_period_end').eq('user_id', ref.user_id!).maybeSingle()
+  if (cur?.provider_subscription_id === providerId) { console.log(`MP pase ${paymentId}: ya acreditado`); return }
+
+  const now = new Date()
+  const curEnd = cur?.current_period_end ? new Date(cur.current_period_end) : null
+  const start = cur?.status === 'active' && curEnd && curEnd > now ? curEnd : now
+  const end = new Date(start)
+  end.setMonth(end.getMonth() + (ref.period === 'annual' ? 12 : 1))
+
+  const { error } = await admin().rpc('activate_subscription', {
+    p_user_id: ref.user_id, p_plan_slug: ref.plan_slug, p_provider: 'mercadopago', p_provider_id: providerId,
+    p_period_start: start.toISOString(), p_period_end: end.toISOString(), p_auto_renew: false,
+  })
+  if (error) throw new Error(`activate_subscription (pase): ${error.message}`)
+  console.log(`MP pase ${paymentId}: ${ref.plan_slug} hasta ${end.toISOString()}`)
 }
