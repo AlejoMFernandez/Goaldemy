@@ -27,6 +27,7 @@
  * - getAuthUser() - Obtener usuario actual
  * - subscribeToAuthStateChanges() - Suscribirse a cambios de autenticación
  */
+import { captchaOptions } from './captcha';
 import { supabase } from '../services/supabase';
 import { createUserProfile, getUserProfileById, updateUserProfile } from './user-profiles';
 import { pushSuccessToast, pushInfoToast, pushErrorToast } from '../stores/notifications';
@@ -59,6 +60,7 @@ const AUTH_ERROR_TRANSLATIONS = [
     { match: /token has expired or is invalid/i, es: 'El enlace expiró o no es válido. Solicitá uno nuevo.' },
     { match: /new password should be different/i, es: 'La nueva contraseña debe ser diferente a la anterior.' },
     { match: /user not found/i, es: 'No encontramos ninguna cuenta registrada con ese email.' },
+    { match: /captcha/i, es: 'No pudimos verificar que no seas un bot. Esperá un segundo y probá de nuevo.' },
     { match: /failed to fetch|network/i, es: 'Problema de conexión. Revisá tu internet e intentá de nuevo.' },
 ];
 
@@ -180,7 +182,7 @@ async function loadExtendedProfile() {
  * @param {Object} profileData - Datos adicionales del perfil (display_name, nationality_code, etc.)
  * @returns {Object} { user, session, requiresConfirmation }
  */
-export async function register(email, password, profileData = {}) {
+export async function register(email, password, profileData = {}, captchaToken = null) {
     try {
         const allowed = ['display_name','bio','career','avatar_url','nationality_code','favorite_team','favorite_player']
         const extra = Object.fromEntries(Object.entries(profileData || {}).filter(([k, v]) => allowed.includes(k) && v != null && v !== ''))
@@ -193,6 +195,7 @@ export async function register(email, password, profileData = {}) {
             options: {
                 emailRedirectTo: `${publicOrigin()}/login?confirmed=1`,
                 data: extra.display_name ? { display_name: extra.display_name } : undefined,
+                ...captchaOptions(captchaToken),
             }
         });
 
@@ -216,7 +219,8 @@ export async function register(email, password, profileData = {}) {
         // If email not confirmed, proactively resend verification and sign out to enforce flow
         const isConfirmed = !!(data?.user?.email_confirmed_at || data?.user?.confirmed_at);
         if (!isConfirmed) {
-            try { await supabase.auth.resend({ type: 'signup', email }); } catch {}
+            // (El signUp ya manda el mail de confirmación; no se reenvía acá:
+            // con CAPTCHA activo el token es de un solo uso y el reenvío fallaría.)
             try { await supabase.auth.signOut(); } catch {}
         }
 
@@ -234,10 +238,11 @@ export async function register(email, password, profileData = {}) {
  * @param {string} email
  * @param {string} password
  */
-export async function login(email, password) {
+export async function login(email, password, captchaToken = null) {
     const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
+        options: captchaOptions(captchaToken),
     });
 
     if (error) {
@@ -313,9 +318,10 @@ export async function logout() {
 }
 
 // Enviar email de reseteo de contraseña
-export async function resetPasswordForEmail(email) {
+export async function resetPasswordForEmail(email, captchaToken = null) {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: publicOrigin() + '/reset-password',
+        ...captchaOptions(captchaToken),
     })
     if (error) {
         console.error('[auth.js resetPasswordForEmail]:', error)
@@ -353,11 +359,12 @@ export async function updateAuthUserData(data) {
 }
 
 // Reenviar email de verificación de cuenta
-export async function resendVerificationEmail(email) {
+export async function resendVerificationEmail(email, captchaToken = null) {
     try {
         const { data, error } = await supabase.auth.resend({
             type: 'signup',
             email,
+            options: captchaOptions(captchaToken),
         });
         if (error) throw error;
         try { pushSuccessToast('Te enviamos nuevamente el correo de verificación'); } catch {}

@@ -1,15 +1,17 @@
 <script>
 import AppH1 from '../../components/common/AppH1.vue';
 import AppButton from '../../components/common/AppButton.vue';
+import TurnstileWidget from '../../components/auth/TurnstileWidget.vue';
 import { resendVerificationEmail, getAuthUser } from '../../services/auth';
 
 export default {
   name: 'VerifyEmail',
-  components: { AppH1, AppButton },
+  components: { AppH1, AppButton, TurnstileWidget },
   data() {
     const user = getAuthUser();
     return {
       loading: false,
+      captchaToken: null,
       email: user?.email || '',
       sent: false,
       error: '',
@@ -34,6 +36,11 @@ export default {
     try { this._authChannel?.close() } catch {}
   },
   methods: {
+    async waitCaptcha(ms = 4000) {
+      const t0 = Date.now()
+      while (!this.captchaToken && Date.now() - t0 < ms) await new Promise(r => setTimeout(r, 120))
+      return this.captchaToken
+    },
     async resend() {
       if (!this.email) {
         this.error = 'Ingresá tu email para reenviar el enlace.'
@@ -42,11 +49,12 @@ export default {
       try {
         this.loading = true
         this.error = ''
-        await resendVerificationEmail(this.email)
+        await resendVerificationEmail(this.email, await this.waitCaptcha())
         this.sent = true
       } catch (e) {
         this.error = e?.message || 'No pudimos reenviar el correo.'
       } finally {
+        try { this.$refs.captcha?.reset() } catch {}
         this.loading = false
       }
     }
@@ -75,6 +83,7 @@ export default {
       </p>
       <label class="label">Correo</label>
       <input v-model="email" type="email" class="input" placeholder="tu@email.com" />
+      <TurnstileWidget ref="captcha" @token="captchaToken = $event" />
       <AppButton class="w-full" :disabled="loading" @click="resend">
         Reenviar verificación
       </AppButton>
