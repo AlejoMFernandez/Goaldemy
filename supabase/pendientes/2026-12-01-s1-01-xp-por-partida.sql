@@ -336,16 +336,17 @@ CREATE OR REPLACE FUNCTION public.award_xp_client(
   p_game_id uuid default null,
   p_session_id uuid default null,
   p_meta jsonb default '{}'::jsonb
-) RETURNS public.xp_events
+) RETURNS void   -- en prod es void (ver 2026-11-24-04); no cambiar el tipo
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE uid UUID := auth.uid();
 BEGIN
   IF uid IS NULL THEN RAISE EXCEPTION 'Not authenticated'; END IF;
   IF p_reason = 'correct_answer' THEN
-    RETURN public._award_game_xp_checked(uid, p_amount, true, p_game_id, p_session_id, p_meta);
+    PERFORM public._award_game_xp_checked(uid, p_amount, true, p_game_id, p_session_id, p_meta);
+    RETURN;
   ELSIF p_reason = 'level_up_bonus' THEN
     PERFORM public._grant_level_up_bonuses(uid);   -- el monto del cliente se ignora
-    RETURN NULL;
+    RETURN;
   END IF;
   RAISE EXCEPTION 'XP reason not allowed from client: %', p_reason USING ERRCODE = '42501';
 END$$;
