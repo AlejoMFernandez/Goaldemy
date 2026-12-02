@@ -65,6 +65,7 @@ export async function getXpMultiplier() {
 // Intentos extra comprados hoy (game_id → n). Cache corto: se invalida al comprar.
 let _extraCache = null
 let _extraCacheAt = 0
+let _extraInflight = null
 export function invalidateExtraAttempts() { _extraCache = null; _extraCacheAt = 0 }
 
 export async function getDailyChallengeLimit(gameId = null) {
@@ -77,9 +78,13 @@ export async function getDailyChallengeLimit(gameId = null) {
   if (!gameId) return 1
   try {
     if (!_extraCache || Date.now() - _extraCacheAt > 30_000) {
-      const { extraAttemptsByGame } = await import('./shop')
-      _extraCache = await extraAttemptsByGame()
-      _extraCacheAt = Date.now()
+      // Los 14 juegos lo piden a la vez al abrir la jornada: un solo pedido para todos.
+      if (!_extraInflight) {
+        _extraInflight = import('./shop').then(({ extraAttemptsByGame }) => extraAttemptsByGame())
+          .then(v => { _extraCache = v; _extraCacheAt = Date.now(); return v })
+          .finally(() => { _extraInflight = null })
+      }
+      await _extraInflight
     }
     return 1 + (Number(_extraCache?.[gameId]) || 0)
   } catch {
