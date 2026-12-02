@@ -68,7 +68,27 @@ serve(async (req) => {
       }
     }
 
-    return new Response(JSON.stringify({ ok: true, total: (targets || []).length, sent, failed, push }), {
+    // Aviso de vencimiento del pase de pago único (SQL 2026-12-02-aviso-vencimiento-pase.sql).
+    // Si el SQL no está aplicado todavía, se saltea sin romper el aviso de racha.
+    const pass = { total: 0, sent: 0, failed: 0, skipped: false }
+    const { data: passTargets, error: passErr } = await supabase.rpc('get_pass_expiry_targets')
+    if (passErr) {
+      pass.skipped = true
+      console.warn('get_pass_expiry_targets no disponible:', passErr.message)
+    } else {
+      pass.total = (passTargets || []).length
+      for (const t of passTargets || []) {
+        const ok = await sendPassExpiryEmail({ resendKey, from, frontendUrl, to: t.email, name: t.display_name, planName: t.plan_name || t.plan_slug, periodEnd: t.period_end })
+        if (ok) {
+          pass.sent++
+          await supabase.from('pass_expiry_reminder_log').insert({ user_id: t.user_id, period_end: t.period_end })
+        } else {
+          pass.failed++
+        }
+      }
+    }
+
+    return new Response(JSON.stringify({ ok: true, total: (targets || []).length, sent, failed, push, pass }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     })
   } catch (e) {
@@ -113,6 +133,47 @@ async function sendReminderEmail({ resendKey, from, frontendUrl, to, name, strea
   })
   if (!res.ok) {
     console.error('resend error:', await res.text())
+    return false
+  }
+  return true
+}
+
+async function sendPassExpiryEmail({ resendKey, from, frontendUrl, to, name, planName, periodEnd }: {
+  resendKey: string; from: string; frontendUrl: string; to: string; name: string | null; planName: string; periodEnd: string
+}): Promise<boolean> {
+  const firstName = escapeHtml((name || 'crack').split(' ')[0])
+  const plan = escapeHtml(String(planName || 'tu pase'))
+  const end = new Date(periodEnd)
+  const days = Math.max(1, Math.ceil((end.getTime() - Date.now()) / 86_400_000))
+  const fecha = end.toLocaleDateString('es-AR', { day: 'numeric', month: 'long', timeZone: 'America/Argentina/Buenos_Aires' })
+  const cuando = days <= 1 ? 'mañana' : `en ${days} días`
+  const subject = `⏳ Tu pase ${plan} termina ${cuando}`
+  const html = `
+    <div style="font-family: -apple-system, Segoe UI, Roboto, sans-serif; max-width: 480px; margin: 0 auto; background:#0f172a; color:#e2e8f0; border-radius:16px; overflow:hidden;">
+      <div style="padding: 28px 28px 8px;">
+        <p style="font-size:13px; letter-spacing:0.06em; text-transform:uppercase; color:#34d399; font-weight:700; margin:0 0 12px;">FULVO ⚽</p>
+        <h1 style="font-size:22px; margin:0 0 12px; color:#fff;">${firstName}, tu pase termina ${cuando}</h1>
+        <p style="font-size:15px; line-height:1.6; color:#cbd5e1; margin:0 0 20px;">
+          Tu <strong style="color:#34d399;">${plan}</strong> está activo hasta el <strong>${escapeHtml(fecha)}</strong>.
+          Como lo pagaste una vez, no se renueva solo: si querés seguir con los beneficios, renovalo antes de esa fecha y se suma al tiempo que te queda.
+        </p>
+        <a href="${frontendUrl}/pricing" style="display:inline-block; background:linear-gradient(90deg,#10b981,#059669); color:#0f172a; font-weight:800; text-decoration:none; padding:12px 24px; border-radius:12px; font-size:14px;">
+          Renovar mi pase
+        </a>
+        <p style="font-size:12px; color:#64748b; margin:28px 0 0;">
+          Si no renovás, tu cuenta vuelve al plan gratis y tu nivel y tus logros quedan como están.
+        </p>
+      </div>
+    </div>
+  `.trim()
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${resendKey}` },
+    body: JSON.stringify({ from, to, subject, html }),
+  })
+  if (!res.ok) {
+    console.error('resend error (pase):', await res.text())
     return false
   }
   return true
