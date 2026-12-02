@@ -38,11 +38,20 @@ import { publicOrigin } from './native';
  * Esta tabla los mapea a mensajes en español que el usuario pueda entender.
  * Si no hay match, se devuelve el mensaje original (mejor mostrar algo que nada).
  */
+// Regla de contraseña (igual que Supabase Auth desde el 01/12/2026: 8+ con letras y dígitos).
+export const PASSWORD_RULE_TEXT = 'Tu contraseña tiene que tener al menos 8 caracteres, con letras y números.'
+export function isStrongPassword(pw) {
+    const s = String(pw || '')
+    return s.length >= 8 && /[A-Za-z]/.test(s) && /\d/.test(s)
+}
+
 const AUTH_ERROR_TRANSLATIONS = [
     { match: /invalid login credentials/i, es: 'El email o la contraseña son incorrectos.' },
     { match: /email not confirmed/i, es: 'Necesitás confirmar tu email antes de ingresar.' },
     { match: /user already registered/i, es: 'Ya existe una cuenta con ese email. Iniciá sesión o recuperá tu contraseña.' },
-    { match: /password should be at least/i, es: 'La contraseña debe tener al menos 6 caracteres.' },
+    { match: /password should be at least/i, es: 'La contraseña debe tener al menos 8 caracteres, con letras y números.' },
+    { match: /password should contain at least one character/i, es: 'La contraseña tiene que tener letras y números.' },
+    { match: /weak.?password|password is known to be weak/i, es: 'Esa contraseña es muy fácil de adivinar. Probá con otra.' },
     { match: /unable to validate email address/i, es: 'El email ingresado no es válido.' },
     { match: /signup requires a valid password/i, es: 'Ingresá una contraseña válida.' },
     { match: /email rate limit exceeded/i, es: 'Se enviaron demasiados correos. Esperá unos minutos e intentá de nuevo.' },
