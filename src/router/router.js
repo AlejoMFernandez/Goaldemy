@@ -196,7 +196,9 @@ router.beforeEach(async (to, from) => {
 // pueda leer jugadores/equipos de forma sync (juegos, perfil, auth, equipos…),
 // así un deep link directo a un juego nunca ve listas vacías. Las rutas
 // livianas (home, info, legales, planes) no esperan nada.
-const ROUTES_WITHOUT_PLAYERS = /^\/($|about\/|privacidad|terminos|pricing|verify-email|forgot-password|reset-password|notifications|messages|competiciones|leagues)/;
+// Rutas que no leen jugadores: no esperan a que baje dataGAMES (~540 kB).
+// Verificado recorriendo sus imports (ninguna llega a players.js / global-search.js).
+const ROUTES_WITHOUT_PLAYERS = /^\/($|about\/|privacidad|terminos|pricing|verify-email|forgot-password|reset-password|notifications|messages|competiciones|leagues|bienvenida|tienda|rewards|coleccion|colecciones|camino|logros|racha|liga|evento)/;
 router.beforeResolve(async (to) => {
     if (ROUTES_WITHOUT_PLAYERS.test(to.path)) return;
     await ensurePlayersLoaded();
