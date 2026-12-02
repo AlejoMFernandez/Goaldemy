@@ -1,5 +1,53 @@
 import { supabase } from './supabase.js';
 
+// ─── S0 (01/12/2026): perfiles privados ──────────────────────────────
+// email, role, referred_by, referral_code, last_activity_date y
+// direct_messages_sent_count ya no se leen de la tabla con la clave publicable.
+//  · Perfil propio completo → RPC get_my_profile()
+//  · Perfiles ajenos        → vista public_profiles (respeta is_public)
+// Mientras el SQL 2026-12-01-s0-perfiles-privados no esté aplicado, cae a la
+// tabla con las mismas columnas públicas (sin pedir nunca las privadas).
+export const PUBLIC_PROFILE_COLUMNS = [
+    'id', 'display_name', 'avatar_url', 'created_at', 'is_public', 'daily_streak',
+    'best_daily_streak', 'featured_achievements', 'equipped_frame', 'equipped_title',
+    'equipped_icon', 'equipped_banner', 'equipped_icon_bg', 'bio', 'career',
+    'nationality_code', 'favorite_team', 'favorite_player', 'linkedin_url',
+    'github_url', 'x_url', 'instagram_url',
+]
+
+const isMissingRelation = (e) => !!e && (e.code === '42P01' || e.code === 'PGRST205' || /does not exist|could not find the table/i.test(e.message || ''))
+const isMissingFunction = (e) => !!e && (e.code === '42883' || e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''))
+
+let _publicView = 'public_profiles'
+/** Consulta perfiles públicos: build(qb) recibe el query builder de la vista (o de la tabla si la vista no existe). */
+export async function queryPublicProfiles(columns, build = (q) => q) {
+    const cols = Array.isArray(columns) ? columns.join(', ') : columns
+    let res = await build(supabase.from(_publicView).select(cols))
+    if (res.error && _publicView === 'public_profiles' && isMissingRelation(res.error)) {
+        _publicView = 'user_profiles'
+        res = await build(supabase.from('user_profiles').select(cols))
+    }
+    return res
+}
+
+/** Fila completa del usuario logueado (incluye email, role, referral_code…). null si no hay sesión. */
+export async function getMyProfile() {
+    const { data: { session } } = await supabase.auth.getSession()
+    const uid = session?.user?.id
+    if (!uid) return null
+    const { data, error } = await supabase.rpc('get_my_profile').maybeSingle()
+    if (!error) return data || null
+    if (isMissingFunction(error)) {
+        // SQL S0 todavía no aplicado: la tabla todavía deja leer la fila propia.
+        const r = await supabase.from('user_profiles').select('*').eq('id', uid).maybeSingle()
+        if (!r.error) return r.data || null
+        console.error('[user-profiles.js getMyProfile fallback]:', r.error)
+        return null
+    }
+    console.error('[user-profiles.js getMyProfile]:', error)
+    return null
+}
+
 // Utility: perform a select that progressively removes unknown columns
 async function safeSelect({ table, fields, filters = [], alias = {} }) {
     let cols = [...fields]
@@ -33,13 +81,13 @@ async function safeSelect({ table, fields, filters = [], alias = {} }) {
 }
 
 export async function getUserProfileById(id) {
-    // Use maybeSingle to avoid 406 "Cannot coerce result to single JSON" in edge cases
-    const { data, error } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-
+    // Perfil propio → fila completa (get_my_profile). Ajeno → sólo columnas públicas.
+    const { data: { session } } = await supabase.auth.getSession()
+    if (session?.user?.id && session.user.id === id) {
+        const mine = await getMyProfile()
+        return mine || { id }
+    }
+    const { data, error } = await queryPublicProfiles(PUBLIC_PROFILE_COLUMNS, (q) => q.eq('id', id).maybeSingle())
     if (error) {
         console.error('[user-profiles.js getUserProfileById] - User Nº:', id, error);
         // Return a minimal object rather than throwing to avoid breaking auth boot
@@ -91,34 +139,20 @@ export async function updateUserProfile(id, newData) {
 // Public helpers for reading basic profile info (via view if available)
 export async function getPublicProfilesByIds(ids = []) {
     if (!ids.length) return { data: [], error: null }
-    const { data, error } = await supabase
-        .from('user_profiles')
-        .select('id, display_name, email, avatar_url')
-        .in('id', ids)
-    return { data, error }
+    return queryPublicProfiles('id, display_name, avatar_url', (q) => q.in('id', ids))
 }
 
 export async function getPublicProfile(id) {
-    const fields = ['id','display_name','email','avatar_url','nationality_code','favorite_team','favorite_player','career','bio','linkedin_url','github_url','x_url','instagram_url','featured_achievements']
-        const { data, error } = await supabase
-                .from('user_profiles')
-                .select(fields.join(', '))
-                .eq('id', id)
-                .maybeSingle()
-        return { data, error }
+    const fields = ['id','display_name','avatar_url','nationality_code','favorite_team','favorite_player','career','bio','linkedin_url','github_url','x_url','instagram_url','featured_achievements']
+    return queryPublicProfiles(fields, (q) => q.eq('id', id).maybeSingle())
 }
 
-// Search public profiles by display_name, username, or email (case-insensitive)
+// Busca perfiles públicos por nombre (ya no por email: los mails son privados).
 export async function searchPublicProfiles(q, limit = 10) {
-    const term = (q || '').trim()
+    // Sacamos los comodines de LIKE y lo que PostgREST usa como separador.
+    const term = (q || '').trim().replace(/[%_*,()\\]/g, ' ').trim()
     if (!term) return { data: [], error: null }
-    const like = `%${term}%`
-    const { data, error } = await supabase
-        .from('user_profiles')
-        .select('id, display_name, email, avatar_url')
-        .or(`display_name.ilike.${like},email.ilike.${like}`)
-        .limit(limit)
-    return { data, error }
+    return queryPublicProfiles('id, display_name, avatar_url', (qb) => qb.ilike('display_name', `%${term}%`).limit(limit))
 }
 
 // Update featured achievements for a user (array of achievement codes)

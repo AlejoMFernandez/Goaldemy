@@ -19,6 +19,7 @@ import { passClaimableCount } from '../components/missions/missions'
 import { notificationsState, claimReward, claimAllRewards, clearClaimedRewards, pushClaimNotification } from '../stores/notifications'
 import { soundManager } from '../services/sounds'
 import { supabase } from '../services/supabase'
+import { getMyProfile } from '../services/user-profiles'
 import { flyReward, hasRewardAnchor } from '../services/reward-flight'
 import { appToday } from '../services/app-date'
 import { tap as hapticTap, success as hapticSuccess, error as hapticError } from '../services/haptics'
@@ -115,11 +116,7 @@ export default {
       try {
         const { data: { user } } = await supabase.auth.getUser()
         if (!user) return
-        const { data } = await supabase
-          .from('user_profiles')
-          .select('daily_streak, best_daily_streak, last_activity_date')
-          .eq('id', user.id)
-          .single()
+        const data = await getMyProfile()
         if (data) {
           currentStreak.value = data.daily_streak || 0
           bestStreak.value = data.best_daily_streak || 0

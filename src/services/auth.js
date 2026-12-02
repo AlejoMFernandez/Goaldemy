@@ -305,17 +305,6 @@ export async function logout() {
 
 // Enviar email de reseteo de contraseña
 export async function resetPasswordForEmail(email) {
-    // Hint check in our own table (non-bloqueante)
-    try {
-        await supabase
-            .from('user_profiles')
-            .select('id')
-            .ilike('email', email)
-            .maybeSingle()
-    } catch (e) {
-        console.warn('[auth.js resetPasswordForEmail] profile hint check:', e?.message || e)
-    }
-
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: publicOrigin() + '/reset-password',
     })

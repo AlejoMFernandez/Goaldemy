@@ -12,6 +12,7 @@
 import { supabase } from './supabase'
 import { getAuthUser } from './auth'
 import { appDateKey, appToday, appDayStartIso } from './app-date'
+import { getMyProfile } from './user-profiles'
 
 /** 'YYYY-MM-DD' → Date a las 12:00 UTC (seguro para sumar días sin saltos). */
 export function keyToNoonUtc(key) {
@@ -92,9 +93,9 @@ export async function getWeekDailyClaims() {
 export async function getStreakProfile() {
   const { id } = getAuthUser() || {}
   if (!id) return null
-  const { data, error } = await supabase.from('user_profiles')
-    .select('daily_streak, best_daily_streak, last_activity_date').eq('id', id).single()
-  if (error || !data) return null
+  // last_activity_date es privado (S0): fila propia vía get_my_profile().
+  const data = await getMyProfile()
+  if (!data) return null
   return {
     current: data.daily_streak || 0,
     best: data.best_daily_streak || 0,

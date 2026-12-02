@@ -35,6 +35,7 @@
  */
 import { supabase } from './supabase'
 import { getAuthUser } from './auth'
+import { getMyProfile } from './user-profiles'
 import { unlockAchievementWithToast } from './xp'
 
 /**
@@ -87,11 +88,9 @@ export async function updateDailyLoginStreak() {
 
   try {
     // Get current profile data
-    const { data: profile, error: fetchError } = await supabase
-      .from('user_profiles')
-      .select('daily_streak, best_daily_streak, last_activity_date')
-      .eq('id', userId)
-      .single()
+    // last_activity_date es privado (S0): fila propia vía get_my_profile().
+    const profile = await getMyProfile()
+    const fetchError = profile ? null : new Error('sin perfil')
 
     if (fetchError) {
       console.error('[daily-streak] Error fetching profile:', fetchError)
