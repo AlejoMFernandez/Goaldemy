@@ -30,6 +30,7 @@ import { sparks, center, fxOnTop, reducedMotion } from '@/services/game-fx'
 import PrizeCard from './PrizeCard.vue'
 import PowerupIcon from './PowerupIcon.vue'
 import CosmeticIcon from './CosmeticIcon.vue'
+import CosmeticPreview from './CosmeticPreview.vue'
 import { success as hapticSuccess, tap as hapticTap } from '@/services/haptics'
 import { createForge, FORGE_SOUNDS } from '@/services/rank-forge'
 import { RARITY } from '@/services/rarity'
@@ -48,12 +49,18 @@ const numEl = ref(null)
 const forgeRoot = ref(null)
 const forgeCanvas = ref(null)
 const stageEl = ref(null)
+// Barra del acto nivel: se llena una vez por nivel (cada vuelta más rápida) y al
+// llegar al 100 % suena el ¡PUM! y cambia el número.
+const barPct = ref(0)
+const barLevel = ref(0)         // nivel que se está completando (izquierda de la barra)
+const barDone = ref(false)
+let barRaf = 0
 let timers = []
 let cancelReveal = null
 let forge = null
 
 function T(fn, ms) { timers.push(setTimeout(fn, reducedMotion ? Math.min(ms, 60) : ms)) }
-function clearTimers() { timers.forEach(clearTimeout); timers = []; cancelReveal?.(); cancelReveal = null }
+function clearTimers() { timers.forEach(clearTimeout); timers = []; cancelReveal?.(); cancelReveal = null; if (barRaf) cancelAnimationFrame(barRaf); barRaf = 0 }
 function destroyForge() { const f = forge; forge = null; f?.destroy() }
 onBeforeUnmount(() => { clearTimers(); destroyForge() })
 
@@ -193,39 +200,60 @@ function countXp(to) {
   requestAnimationFrame(step)
 }
 
+function fillBar(from, to, dur, done) {
+  if (reducedMotion) { barPct.value = to; done?.(); return }
+  const t0 = performance.now()
+  const step = (now) => {
+    const k = Math.min(1, (now - t0) / dur)
+    // Arranca firme y frena un poco antes del borde: se siente que "carga" y explota
+    barPct.value = from + (to - from) * (1 - Math.pow(1 - k, 2.2))
+    if (k < 1) barRaf = requestAnimationFrame(step)
+    else { barRaf = 0; done?.() }
+  }
+  barRaf = requestAnimationFrame(step)
+}
+
 function runLevel() {
   stage.value = 'level'; lp.value = 0
   const from = current.value.oldLevel
   const to = current.value.newLevel
   shownLevel.value = from
   combo.value = 0; xpShown.value = 0
+  barPct.value = 0; barLevel.value = from; barDone.value = false
   nextTick(() => {
     T(() => { lp.value = 1 }, 80)
-    // Un ¡PUM! por nivel, cada uno más rápido (sin barra: solo cambia el número)
-    let t = 350
-    let k = 0
-    for (let l = from + 1; l <= to; l++) {
-      const lv = l, idx = ++k, last = l === to
-      const dur = Math.max(320, 800 - (idx - 1) * 220)
-      T(() => {
+    // Una vuelta de barra por nivel: la primera tranquila, las siguientes cada vez más
+    // rápidas. Al tocar el 100 %: ¡PUM!, cambia el número y la barra arranca de nuevo.
+    let idx = 0
+    const lap = () => {
+      idx++
+      const lv = from + idx
+      const last = lv >= to
+      barLevel.value = lv - 1
+      const dur = Math.max(380, Math.round(950 * Math.pow(0.7, idx - 1)))
+      fillBar(0, 100, dur, () => {
         if (to - from > 1) combo.value = idx
-        // El último nivel ya dispara sus propias chispas grandes dentro de pum()
-        // (caso `big`) — acá solo sumamos chispas chicas para los intermedios.
         if (!last) {
           const el = numEl.value
           if (el) { const c = center(el); sparks(c.x, c.y, 14, ['#fcd34d', '#fff', '#fde68a'], 55) }
         }
         pum(lv, last)
-        if (last) lp.value = 2
-      }, t + dur)
-      t += dur + (last ? 60 : 380)
+        if (last) {
+          barLevel.value = lv
+          barDone.value = true
+          lp.value = 2
+          T(() => {
+            lp.value = 3
+            hapticSuccess()
+            if (xpTotal.value) countXp(xpTotal.value)
+            T(() => { lp.value = 4 }, cardPrizes.value.length ? 1500 : 700)
+          }, 560)
+        } else {
+          T(() => { barPct.value = 0; lap() }, 230)
+        }
+      })
     }
-    T(() => {
-      lp.value = 3
-      hapticSuccess()
-      if (xpTotal.value) countXp(xpTotal.value)
-      T(() => { lp.value = 4 }, cardPrizes.value.length ? 1500 : 700)
-    }, t + 500)
+    T(lap, 450)
   })
 }
 
@@ -248,6 +276,7 @@ function skip() {
   if (lp.value >= 4) return dismiss()
   clearTimers()
   shownLevel.value = current.value.newLevel
+  barPct.value = 100; barLevel.value = current.value.newLevel; barDone.value = true
   xpShown.value = xpTotal.value
   if (current.value.newLevel - current.value.oldLevel > 1) combo.value = current.value.newLevel - current.value.oldLevel
   lp.value = 4
@@ -396,60 +425,37 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
               <span v-if="combo > 1 && lp < 3" :key="'c' + combo" class="lvo-combo">×{{ combo }}</span>
             </div>
             <span class="lv4-tier" :class="{ in: lp >= 2 }">{{ tierLine }}</span>
-            <div class="lv4-bar" :class="{ in: lp >= 2 }">
-              <span class="a">{{ current.oldLevel }}</span>
-              <span class="track"><i></i><b>{{ levelsUp > 1 ? `${current.oldLevel} → ${current.newLevel}` : `Nivel ${current.oldLevel} completo` }}</b></span>
-              <span class="ok" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
+            <div class="lv4-bar" :class="{ in: lp >= 1, done: barDone }">
+              <span class="a">{{ barDone ? current.newLevel : barLevel }}</span>
+              <span class="track"><i :style="{ width: barPct + '%' }"></i><b>{{ barDone ? `¡Nivel ${current.newLevel}!` : `Nivel ${barLevel} → ${barLevel + 1}` }}</b></span>
+              <span class="ok" :class="{ on: barDone }" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
             </div>
           </div>
 
           <section v-if="lp >= 3 && hasUnlocks" class="lv4-un" aria-label="Recompensas desbloqueadas">
             <div class="lv4-h"><span></span><b>DESBLOQUEASTE</b><span></span></div>
 
-            <div v-if="heroPrize" class="lv4-cards" :class="{ solo: !sidePrizes.length }">
-              <!-- Carta grande: la recompensa más rara, con su ícono real -->
-              <div class="hero" :style="{ boxShadow: `0 0 28px ${theme(heroPrize).ring}, 0 12px 28px rgba(0,0,0,.5)` }">
-                <span class="spin" :style="{ background: theme(heroPrize).spin }" aria-hidden="true"></span>
-                <div class="in" :style="{ background: `radial-gradient(80% 55% at 50% 38%, ${theme(heroPrize).soft}, transparent 70%), ${theme(heroPrize).bg}` }">
-                  <span class="shine" aria-hidden="true"></span>
+            <!-- Cada cosmético como se va a ver en tu perfil: banners a lo ancho, bordes con tu
+                 ícono adentro, íconos con tu borde, títulos debajo de tu nombre. El más raro primero. -->
+            <div v-if="sortedCards.length" class="lv5-grid">
+              <div v-for="(p, i) in sortedCards" :key="'pv' + i" class="pv" :class="['k-' + p.kind, { hero: i === 0 }]"
+                :style="{ animationDelay: (0.15 + i * 0.12) + 's', '--rc': theme(p).c, '--rg': theme(p).ring }">
+                <span v-if="i === 0" class="spin" :style="{ background: theme(p).spin }" aria-hidden="true"></span>
+                <div class="in" :style="{ background: `radial-gradient(80% 55% at 50% 30%, ${theme(p).soft}, transparent 70%), ${theme(p).bg}` }">
                   <span class="new">NUEVO</span>
-                  <span class="art" :class="{ bare: heroPrize.kind !== 'icon' && heroPrize.kind !== 'title' }" :style="{ borderColor: theme(heroPrize).c, boxShadow: `0 0 22px ${theme(heroPrize).ring}, 0 8px 16px rgba(0,0,0,.5)` }">
-                    <CosmeticIcon v-if="heroPrize.kind === 'icon'" :icon-key="heroPrize.styleKey || heroPrize.iconKey || ''" :rarity="heroPrize.rarity" :size="vh < 760 ? 80 : 112" />
-                    <span v-else-if="heroPrize.kind === 'title'" class="ttl">{{ heroPrize.name }}</span>
-                    <PrizeCard v-else :prize="heroPrize" :size="vh < 760 ? 78 : 94" />
-                  </span>
-                  <span class="k">{{ typeLabel(heroPrize) }}</span>
-                  <span class="nm">{{ heroPrize.name }}</span>
-                  <span class="rr" :style="{ background: theme(heroPrize).c }">{{ (RARITY_LABEL[heroPrize.rarity] || 'Común').toUpperCase() }}</span>
-                </div>
-              </div>
-              <div v-if="sidePrizes.length" class="side" :class="{ two: sidePrizes.length > 1 }">
-                <!-- Mismo formato que la carta grande, en chico: arte con borde de rareza, tipo, nombre y rareza -->
-                <div v-for="(p, i) in sidePrizes" :key="'s' + i" class="sc" :style="{ animationDelay: (0.3 + i * 0.15) + 's', boxShadow: `0 0 16px ${theme(p).ring}, 0 8px 18px rgba(0,0,0,.45)` }">
-                  <span class="spin" :style="{ background: theme(p).spin }" aria-hidden="true"></span>
-                  <div class="in" :style="{ background: `radial-gradient(80% 55% at 50% 38%, ${theme(p).soft}, transparent 70%), ${theme(p).bg}` }">
-                    <span class="new">NUEVO</span>
-                    <span class="art" :class="{ bare: p.kind !== 'icon' && p.kind !== 'title' }" :style="{ borderColor: theme(p).c, boxShadow: `0 0 14px ${theme(p).ring}` }">
-                      <CosmeticIcon v-if="p.kind === 'icon'" :icon-key="p.styleKey || p.iconKey || ''" :rarity="p.rarity" :size="sideArt" />
-                      <span v-else-if="p.kind === 'title'" class="ttl">{{ p.name }}</span>
-                      <PrizeCard v-else :prize="p" :size="sideArt" />
-                    </span>
-                    <span class="txt">
-                      <span class="k">{{ typeLabel(p) }}</span>
-                      <span class="nm">{{ p.name }}</span>
-                      <span class="rr" :style="{ background: theme(p).c }">{{ (RARITY_LABEL[p.rarity] || 'Común').toUpperCase() }}</span>
-                    </span>
+                  <div class="stage">
+                    <CosmeticPreview :prize="p" :avatar="i === 0 ? (vh < 760 ? 84 : 100) : (vh < 760 ? 60 : 68)" />
                   </div>
+                  <span class="meta">
+                    <span class="k">{{ typeLabel(p) }}</span>
+                    <span class="nm">{{ p.name }}</span>
+                    <span class="rr" :style="{ background: theme(p).c }">{{ (RARITY_LABEL[p.rarity] || 'Común').toUpperCase() }}</span>
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div v-if="xpTotal || helpPrizes.length || morePrizes.length" class="lv4-chips" :style="{ '--n': (xpTotal ? 1 : 0) + helpPrizes.length + morePrizes.length }">
-              <!-- Del 4º premio en adelante: ficha chica con su carta, nombre y tipo (entra todo sin scroll) -->
-              <div v-for="(p, i) in morePrizes" :key="'m' + i" class="chip more" :style="{ borderColor: theme(p).ring, animationDelay: (0.1 + i * 0.08) + 's' }">
-                <span class="ci pc"><PrizeCard :prize="p" :size="32" /></span>
-                <span class="cv"><b>{{ p.name }}</b><small>{{ PRIZE_TYPE_LABEL[p.kind] || 'Premio' }}</small></span>
-              </div>
+            <div v-if="xpTotal || helpPrizes.length" class="lv4-chips" :style="{ '--n': (xpTotal ? 1 : 0) + helpPrizes.length }">
               <div v-if="xpTotal" class="chip" style="border-color: rgba(34,211,238,0.35)">
                 <span class="ci" style="background: linear-gradient(135deg,#34d399,#22d3ee,#818cf8)"><b>XP</b></span>
                 <span class="cv"><b style="color:#a5f3fc">+{{ xpShown.toLocaleString('es-AR') }}</b><small>XP</small></span>
@@ -595,10 +601,12 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 .lv4-bar { margin-top: 12px; width: 300px; max-width: calc(100% - 32px); display: flex; align-items: center; gap: 8px; opacity: 0; transition: opacity .4s .1s; }
 .lv4-bar .a { font-family: var(--font-bug); font-weight: 800; font-size: 15px; color: #94a3b8; }
 .lv4-bar .track { position: relative; flex: 1; height: 16px; border-radius: 999px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(199, 210, 254, .4); overflow: hidden; display: block; }
-.lv4-bar .track i { display: block; width: 100%; height: 100%; background: linear-gradient(90deg, #34d399, #22d3ee, #818cf8); transform-origin: left; animation: lv4-fill .9s cubic-bezier(.3, .7, .2, 1) both; }
-@keyframes lv4-fill { from { transform: scaleX(0); } }
+.lv4-bar .track i { display: block; width: 0; height: 100%; background: linear-gradient(90deg, #34d399, #22d3ee, #818cf8); box-shadow: 0 0 12px rgba(34, 211, 238, .55); }
+.lv4-bar.done .track { border-color: rgba(252, 211, 77, .7); box-shadow: 0 0 14px rgba(252, 211, 77, .35); }
+.lv4-bar.done .track i { background: linear-gradient(90deg, #fde68a, #fbbf24); }
 .lv4-bar .track b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-bug); font-weight: 800; font-size: 12px; text-shadow: 0 1px 2px #000; white-space: nowrap; }
-.lv4-bar .ok { width: 22px; height: 22px; border-radius: 50%; background: #22c55e; display: grid; place-items: center; flex: none; }
+.lv4-bar .ok { width: 22px; height: 22px; border-radius: 50%; background: #22c55e; display: grid; place-items: center; flex: none; opacity: 0; transform: scale(.4); transition: opacity .25s, transform .35s cubic-bezier(.34, 1.56, .64, 1); }
+.lv4-bar .ok.on { opacity: 1; transform: none; }
 
 .lv4-un { position: relative; flex: none; width: calc(100% - 32px); max-width: 398px; margin-top: 20px; display: flex; flex-direction: column; gap: 10px; animation: lv4-in .4s ease both; }
 @keyframes lv4-in { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
@@ -641,6 +649,23 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 .side.two .sc .nm { font-size: 16px; }
 .side.two .sc .art .ttl { font-size: 11px; max-width: 64px; padding: 4px; }
 .lv4-more { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+/* Desbloqueados: grilla de 2 columnas; banners y la carta principal a lo ancho */
+.lv5-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.pv { position: relative; border-radius: 16px; padding: 2px; overflow: hidden; animation: lv4-in .45s cubic-bezier(.2, .9, .3, 1.15) both; min-width: 0; box-shadow: 0 0 14px var(--rg), 0 8px 18px rgba(0, 0, 0, .45); background: var(--rc); }
+.pv.hero, .pv.k-banner { grid-column: span 2; }
+.pv.hero { box-shadow: 0 0 26px var(--rg), 0 12px 28px rgba(0, 0, 0, .5); animation: lv4-hero .7s cubic-bezier(.2, .9, .3, 1.2) .15s both; }
+.pv .spin { position: absolute; left: 50%; top: 50%; width: 560px; height: 560px; margin: -280px 0 0 -280px; display: block; animation: lv4-rays 6s linear infinite; }
+.pv .in { position: relative; height: 100%; box-sizing: border-box; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 10px 12px; }
+.pv.k-banner .in { padding: 26px 10px 12px; }
+.pv .new { position: absolute; left: 8px; top: 8px; z-index: 3; padding: 1px 6px; border-radius: 5px; background: #fbbf24; color: #1c1206; font-family: var(--font-bug); font-weight: 800; font-size: 10px; letter-spacing: .8px; }
+.pv .stage { width: 100%; display: grid; place-items: center; min-height: 64px; }
+.pv.hero .stage { animation: lv4-float 3s ease-in-out 1.3s infinite; }
+.pv .meta { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; max-width: 100%; text-align: center; }
+.pv .k { font-size: 9px; font-weight: 800; letter-spacing: 1.4px; color: #e9d5ff; text-transform: uppercase; }
+.pv .nm { max-width: 100%; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 18px; line-height: 1; text-transform: uppercase; color: #fff; overflow-wrap: anywhere; }
+.pv.hero .nm { font-size: 24px; }
+.pv .rr { margin-top: 2px; padding: 0 7px; border-radius: 5px; font-family: var(--font-bug); font-weight: 800; font-size: 10px; letter-spacing: 1px; color: #fff; }
+
 .lv4-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .chip { height: 50px; box-sizing: border-box; border-radius: 14px; padding: 0 8px; background: rgba(255, 255, 255, .05); border: 1px solid; display: flex; align-items: center; gap: 8px; min-width: 0; animation: lv4-in .4s cubic-bezier(.2, .9, .3, 1.15) .5s both; }
 .chip .ci.pc { background: none !important; box-shadow: none; overflow: visible; }
