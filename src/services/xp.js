@@ -102,9 +102,18 @@ export async function detectAndToastLevelUp() {
  * @param {string|null} userId - UUID del usuario o null para el usuario actual
  * @returns {Object} { data: { level, xp, xp_to_next_level }, error }
  */
+// Pedidos iguales al mismo tiempo (al abrir la app, ~8) comparten uno solo.
+// Sin caché: después de una partida el nivel tiene que salir fresco.
+const _levelInflight = new Map()
 export async function getUserLevel(userId = null) {
-  const { data, error } = await supabase.rpc('get_user_level', { p_user_id: userId })
-  return { data, error }
+  const key = userId || 'me'
+  if (_levelInflight.has(key)) return _levelInflight.get(key)
+  const p = (async () => {
+    const { data, error } = await supabase.rpc('get_user_level', { p_user_id: userId })
+    return { data, error }
+  })().finally(() => { _levelInflight.delete(key) })
+  _levelInflight.set(key, p)
+  return p
 }
 
 /**

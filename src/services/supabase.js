@@ -27,3 +27,25 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
         flowType: 'pkce',
     },
 });
+// ── Menos pedidos repetidos al abrir la app ─────────────────────────
+// Al arrancar, ~10 lugares preguntan "¿quién soy?" (auth.getUser, que va a la red
+// cada vez) casi al mismo tiempo. Se comparte el pedido en vuelo y se recuerda el
+// resultado 30 s; cualquier cambio de sesión (login, logout, token nuevo) lo borra.
+// Con un jwt explícito no se toca nada. La seguridad no cambia: RLS valida igual.
+{
+    const auth = supabase.auth
+    const original = auth.getUser.bind(auth)
+    let cached = null       // { at, value }
+    let inflight = null
+    auth.getUser = (jwt) => {
+        if (jwt) return original(jwt)
+        if (cached && Date.now() - cached.at < 30_000) return Promise.resolve(cached.value)
+        if (inflight) return inflight
+        inflight = original().then((value) => {
+            if (!value?.error) cached = { at: Date.now(), value }
+            return value
+        }).finally(() => { inflight = null })
+        return inflight
+    }
+    auth.onAuthStateChange(() => { cached = null })
+}

@@ -44,7 +44,20 @@ async function catalogByCode() {
  * Cosméticos equipados de un usuario, resueltos a estilo/texto.
  * Resiliente: si el schema de cosméticos no existe todavía, devuelve defaults.
  */
+// Mismo usuario pedido varias veces a la vez (AppNavBar, FriendsDock, perfil… ~9 al
+// abrir): se comparte el pedido en vuelo y se recuerda 4 s. equip/unequip lo borran.
+const _eqCache = new Map()   // userId → { at, promise }
+export function invalidateEquippedCosmetics(userId) { if (userId) _eqCache.delete(userId); else _eqCache.clear() }
 export async function getEquippedCosmetics(userId) {
+  if (!userId) return _getEquippedCosmeticsFresh(userId)
+  const hit = _eqCache.get(userId)
+  if (hit && Date.now() - hit.at < 4_000) return hit.promise
+  const promise = _getEquippedCosmeticsFresh(userId)
+  _eqCache.set(userId, { at: Date.now(), promise })
+  promise.catch(() => _eqCache.delete(userId))
+  return promise
+}
+async function _getEquippedCosmeticsFresh(userId) {
   const out = { frameKey: 'none', titleText: '', titleRarity: 'common', iconGlyph: '', bannerKey: 'default', iconBg: 'emerald', framePremium: false, titlePremium: false, bannerPremium: false, dailyStreak: 0, frameLevel: null }
   if (!userId) return out
   let byCode = {}
@@ -179,6 +192,7 @@ export function streakPercent(days) {
 /** Equipa un cosmético (o desequipa el título pasando ''). */
 export async function equipCosmetic(code) {
   const { data, error } = await supabase.rpc('equip_cosmetic', { p_code: code })
+  invalidateEquippedCosmetics()
   if (error) return { ok: false, error: error.message }
   return data || { ok: false }
 }
@@ -389,6 +403,7 @@ export function iconThemeBg(styleKey) {
 /** Guarda el color de fondo del ícono del usuario. */
 export async function setIconBg(color) {
   const { data, error } = await supabase.rpc('set_icon_bg', { p_color: color })
+  invalidateEquippedCosmetics()
   if (error) return { ok: false, error: error.message }
   return data || { ok: false }
 }

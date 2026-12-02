@@ -31,7 +31,20 @@ export async function queryPublicProfiles(columns, build = (q) => q) {
 }
 
 /** Fila completa del usuario logueado (incluye email, role, referral_code…). null si no hay sesión. */
+// Perfil propio: se comparte el pedido en vuelo y se recuerda 4 s (isAdmin, rol,
+// racha, logros… lo piden varias veces al abrir). Lo borra cualquier escritura del
+// perfil (invalidateMyProfile) y cualquier cambio de sesión.
+let _myProfile = null, _myProfileInflight = null
+export function invalidateMyProfile() { _myProfile = null }
+supabase.auth.onAuthStateChange(() => { _myProfile = null })
 export async function getMyProfile() {
+    if (_myProfile && Date.now() - _myProfile.at < 4_000) return _myProfile.value
+    if (_myProfileInflight) return _myProfileInflight
+    _myProfileInflight = _getMyProfileFresh().then(v => { _myProfile = { at: Date.now(), value: v }; return v })
+        .finally(() => { _myProfileInflight = null })
+    return _myProfileInflight
+}
+async function _getMyProfileFresh() {
     const { data: { session } } = await supabase.auth.getSession()
     const uid = session?.user?.id
     if (!uid) return null
@@ -107,6 +120,7 @@ export async function createUserProfile(data) {
 }
 
 export async function updateUserProfile(id, newData) {
+    invalidateMyProfile()
     // Try to update; if backend complains about unknown columns in schema cache, progressively remove them and retry.
     let payload = { ...(newData || {}) }
     for (let attempt = 0; attempt < 3; attempt++) {
