@@ -206,7 +206,12 @@ export default {
       const tiles = selIds.map(id => this.tileRefs[id]).filter(Boolean)
       const stage = this.$refs.stage
 
-      this.solvedGroups.push({ ...match, color, textColor, revealedLabel: '', pending: true })
+      // 1 · Se levantan juntas (Moodboard 10)
+      if (!fx.reducedMotion) {
+        tiles.forEach(el => el.classList.add('cx-lift'))
+        await new Promise(r => setTimeout(r, 220))
+      }
+      this.solvedGroups.push({ ...match, color, textColor, revealedLabel: '', pending: true, stamp: false })
       this.selected = new Set()
       await this.$nextTick()
 
@@ -217,16 +222,19 @@ export default {
         await Promise.all(tiles.map((el, j) => new Promise((resolve) => {
           const r = el.getBoundingClientRect()
           const clone = el.cloneNode(true)
+          clone.classList.remove('cx-lift')
           clone.style.cssText = `position:absolute;left:${r.left - stageRect.left}px;top:${r.top - stageRect.top}px;width:${r.width}px;height:${r.height}px;z-index:30;margin:0;pointer-events:none;`
           stage.appendChild(clone)
           el.style.visibility = 'hidden'
           const dx = (targetRect.left - r.left) + (j - 1.5) * 24
           const dy = targetRect.top - r.top
           if (fx.reducedMotion) { clone.remove(); resolve(); return }
+          // 2 · Viajan en arco, una detrás de la otra
           const anim = clone.animate([
-            { transform: 'translate(0,0) scale(1)', opacity: 1 },
-            { transform: `translate(${dx}px, ${dy}px) scale(.35)`, opacity: 0.9 },
-          ], { duration: 520, delay: j * 60, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' })
+            { transform: 'translate(0,0) scale(1.06)', opacity: 1 },
+            { transform: `translate(${dx * 0.55}px, ${dy * 0.55 - 46}px) scale(.8)`, opacity: 1, offset: 0.55 },
+            { transform: `translate(${dx}px, ${dy}px) scale(.35)`, opacity: 0 },
+          ], { duration: 520, delay: j * 70, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' })
           anim.onfinish = () => { clone.remove(); resolve() }
         })))
       }
@@ -251,12 +259,18 @@ export default {
             .then(() => this.$refs.bug.bumpXp())
         }
       }
-      // Nombre del grupo, letra por letra.
+      // 3 · El nombre del grupo se arma letra por letra dentro de la franja.
       const label = match.label
+      const per = Math.max(12, Math.min(30, Math.round(360 / Math.max(1, label.length))))
       for (let i = 0; i < label.length; i++) {
         solved.revealedLabel = label.slice(0, i + 1)
         // eslint-disable-next-line no-await-in-loop
-        await new Promise((r) => setTimeout(r, fx.reducedMotion ? 0 : 30))
+        await new Promise((r) => setTimeout(r, fx.reducedMotion ? 0 : per))
+      }
+      // 4 · Cae el sello ¡Conexión!
+      if (!fx.reducedMotion) {
+        solved.stamp = true
+        setTimeout(() => { solved.stamp = false }, 1300)
       }
 
       if (this.solvedGroups.length === 4) {
@@ -345,17 +359,16 @@ export default {
         <!-- Solved groups -->
         <TransitionGroup name="solved" tag="div" class="space-y-2">
           <div v-for="(sg, i) in solvedGroups" :key="'sg-' + i" :ref="el => { if (el) solvedRows[i] = el }"
-               class="rounded-xl border px-4 py-3 solved-row" :class="{ 'opacity-0': sg.pending }"
-               :style="{ background: sg.color, borderColor: sg.color, color: sg.textColor }">
-            <div class="text-sm font-bold uppercase tracking-wide mb-1 min-h-[1.25em]" :style="{ color: sg.textColor }">{{ sg.revealedLabel }}</div>
-            <div class="flex items-center gap-3">
-              <div v-for="p in sg.players" :key="p.id" class="flex items-center gap-1.5">
-                <img :src="p.image" :alt="p.name"
-                     class="w-8 h-8 rounded-full object-cover ring-1 ring-black/20 bg-slate-700 flex-shrink-0"
-                     @error="e => e.target.style.display = 'none'" />
-                <span class="text-xs font-medium hidden sm:inline truncate max-w-[80px]" :style="{ color: sg.textColor }">{{ surname(p.name) }}</span>
-              </div>
+               class="cx-band" :class="{ 'is-pending': sg.pending, 'is-in': !sg.pending }"
+               :style="{ background: sg.color, color: sg.textColor }">
+            <div class="cx-band-lbl">{{ sg.revealedLabel }}</div>
+            <div class="cx-band-ps">
+              <span v-for="(p, k) in sg.players" :key="p.id" class="cx-band-p" :style="{ animationDelay: (120 + k * 60) + 'ms' }">
+                <img :src="p.image" :alt="p.name" @error="e => e.target.style.visibility = 'hidden'" />
+                <span>{{ surname(p.name) }}</span>
+              </span>
             </div>
+            <span v-if="sg.stamp" class="cx-stamp" aria-hidden="true">¡Conexión!</span>
           </div>
         </TransitionGroup>
 
@@ -392,17 +405,10 @@ export default {
         </Transition>
 
         <!-- Controls -->
-        <div v-if="!gameOver" class="flex flex-col items-center gap-3">
-          <div class="text-sm text-slate-400">{{ selectedCount }}/4 seleccionados</div>
-          <div class="flex items-center gap-2">
-            <button @click="clearSelection" :disabled="!selectedCount || busy"
-                    class="rounded-full border border-white/15 px-4 py-2 text-sm text-slate-200 hover:bg-white/5 transition disabled:opacity-40">
-              Deseleccionar
-            </button>
-            <button @click="verify" :disabled="!canVerify"
-                    class="rounded-full bg-gradient-to-r from-amber-500 to-amber-600 hover:brightness-110 text-slate-900 px-6 py-2 text-sm font-bold transition disabled:opacity-40 shadow-lg shadow-amber-500/25">
-              Verificar
-            </button>
+        <div v-if="!gameOver" class="cx-controls">
+          <div class="cx-btns">
+            <button class="fv-cta fv-cta--ghost" :disabled="!selectedCount || busy" @click="clearSelection">Deseleccionar</button>
+            <button class="fv-cta" :disabled="!canVerify" @click="verify">Enviar {{ selectedCount }}/4</button>
           </div>
         </div>
 
@@ -444,6 +450,31 @@ export default {
 </template>
 
 <style scoped>
+/* ── Moodboard 10: el grupo se funde en su franja ── */
+.cx-lift { transform: translateY(-8px) scale(1.06) !important; box-shadow: 0 0 0 3px var(--play-400, #fcd34d), 0 16px 26px rgba(0,0,0,.5) !important; }
+.cx-band { position: relative; border-radius: 16px; padding: 10px 14px; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-height: 76px; transform-origin: center; }
+.cx-band.is-pending { opacity: 0; }
+.cx-band.is-in { animation: cx-band .45s cubic-bezier(.22, 1.2, .36, 1) both; }
+@keyframes cx-band { 0% { opacity: 0; transform: scaleX(.3); } 60% { opacity: 1; transform: scaleX(1.04); } 100% { transform: scaleX(1); } }
+.cx-band-lbl { min-height: 1.1em; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 19px; line-height: 1; text-transform: uppercase; letter-spacing: .02em; }
+.cx-band-ps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.cx-band-p { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11px; font-weight: 700; animation: cx-pop .4s cubic-bezier(.22, 1.2, .36, 1) both; }
+.cx-band-p img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: none; background: rgba(0,0,0,.18); box-shadow: 0 0 0 1.5px rgba(0,0,0,.2); }
+.cx-band-p span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (min-width: 640px) { .cx-band-lbl { font-size: 22px; } .cx-band-p { font-size: 13px; } .cx-band-p img { width: 30px; height: 30px; } }
+@keyframes cx-pop { from { opacity: 0; transform: translateY(8px) scale(.6); } to { opacity: 1; transform: none; } }
+.cx-stamp { position: absolute; right: -6px; top: -14px; padding: 5px 10px; border-radius: 8px; background: #0b1024; border: 2px solid currentColor; color: #4ade80; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 18px; text-transform: uppercase; pointer-events: none; animation: cx-stamp 1.3s cubic-bezier(.22, 1.2, .36, 1) both; }
+@keyframes cx-stamp { 0% { opacity: 0; transform: scale(2.4) rotate(-14deg); } 18% { opacity: 1; transform: scale(.9) rotate(-8deg); } 26%, 80% { opacity: 1; transform: scale(1) rotate(-8deg); } 100% { opacity: 0; transform: scale(1) rotate(-8deg); } }
+.cx-controls { display: flex; flex-direction: column; gap: 12px; }
+.cx-mistakes { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.cx-mistakes .k { font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #8b93b8; }
+.cx-mistakes i { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,.18); transition: background .3s; }
+.cx-mistakes i.on { background: #f87171; }
+.cx-btns { display: flex; gap: 8px; }
+.cx-btns .fv-cta--ghost { flex: 1; }
+.cx-btns .fv-cta:not(.fv-cta--ghost) { flex: 1.6; }
+@media (prefers-reduced-motion: reduce) { .cx-band.is-in, .cx-band-p, .cx-stamp { animation: none; } }
+
 .shake {
   animation: shake 400ms ease-in-out;
 }
