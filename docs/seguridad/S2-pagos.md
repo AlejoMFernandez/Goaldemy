@@ -23,7 +23,7 @@ La lógica de verificación vive en `supabase/functions/_shared/signatures.ts` (
 node scripts/test-webhook-signatures.mjs   # 43 casos, offline
 ```
 
-Cubre firma válida, firma falsa, sin firma, sin secreto, ts vencido/futuro, evento repetido (misma semántica que `webhook_event_begin`), cuerpo y monto alterados, preapproval con monto alterado o anual cobrado como mensual, secretos de cron y ventana de RevenueCat. (No agregué `npm run test:webhooks` porque `package.json` es de la zona Plataforma: queda sugerido.)
+Cubre firma válida, firma falsa, sin firma, sin secreto, ts vencido/futuro, evento repetido (misma semántica que `webhook_event_begin`), cuerpo y monto alterados, preapproval con monto alterado o anual cobrado como mensual, secretos de cron y ventana de RevenueCat. Se corre con `npm run test:webhooks`.
 
 ## Reembolsos, contracargos y cancelaciones
 
