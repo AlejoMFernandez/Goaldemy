@@ -16,9 +16,9 @@ export const ACHIEVEMENT_ICONS = {
   first_win:          { icon: 'ach_flag',             rarity: 'common' },
 
   streak_3:           { icon: 'ach_gauge',            rarity: 'common' },
-  streak_5:           { icon: 'ach_gauge',            rarity: 'rare' },
-  streak_10:          { icon: 'ach_gauge',            rarity: 'epic' },
-  streak_15:          { icon: 'ach_engine',           rarity: 'legendary' },
+  streak_5:           { icon: 'ach_gauge',            rarity: 'common' },
+  streak_10:          { icon: 'ach_gauge',            rarity: 'rare' },
+  streak_15:          { icon: 'ach_engine',           rarity: 'epic' },
 
   daily_wins_5:       { icon: 'ach_five_stars',       rarity: 'rare' },
   daily_wins_10:      { icon: 'ach_ring_complete',    rarity: 'legendary' },
@@ -39,7 +39,7 @@ export const ACHIEVEMENT_ICONS = {
   night_owl:          { icon: 'ach_crescent_moon',    rarity: 'rare' },
 
   perfectionist:      { icon: 'ach_perfect_seal',     rarity: 'epic' },
-  hat_trick:          { icon: 'ach_triple_ball',      rarity: 'epic' },
+  hat_trick:          { icon: 'ach_triple_ball',      rarity: 'rare' },
   grand_slam:         { icon: 'ach_grand_rosette',    rarity: 'legendary' },
   centurion:          { icon: 'ach_centurion_helmet', rarity: 'legendary' },
 
@@ -76,7 +76,7 @@ export const ACHIEVEMENT_ICONS = {
   salvado_escudo:     { icon: 'ach_bubble',            rarity: 'common' },
   ascenso:            { icon: 'ach_promotion',         rarity: 'epic' },
   // Por juego
-  ojo_halcon:         { icon: 'ach_hawk',              rarity: 'epic' },
+  ojo_halcon:         { icon: 'ach_hawk',              rarity: 'rare' },
   cadena_oro:         { icon: 'ach_chain_links',       rarity: 'epic' },
   scout:              { icon: 'ach_binoculars',        rarity: 'rare' },
   once_gala:          { icon: 'ach_bow_tie',           rarity: 'epic' },
