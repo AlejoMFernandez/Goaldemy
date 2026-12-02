@@ -52,8 +52,8 @@ test('SQL ↔ íconos: XP = rareza (15/35/80/180)', () => {
 test('Rarezas pedidas', () => {
   const want = {
     common: ['salvado_escudo'],
-    rare: ['tiempo_descuento', 'ni_la_mitad', 'scout', 'trotamundos', 'coleccionista'],
-    epic: ['relampago', 'ascenso', 'ojo_halcon', 'cadena_oro', 'once_gala', 'todoterreno', 'semana_primera', 'relojero', 'especialista', 'invicto', 'sin_red', 'fuego_azul', 'cazador_cracks'],
+    rare: ['tiempo_descuento', 'ni_la_mitad', 'scout', 'trotamundos', 'coleccionista', 'ojo_halcon'],
+    epic: ['relampago', 'ascenso', 'cadena_oro', 'once_gala', 'todoterreno', 'semana_primera', 'relojero', 'especialista', 'invicto', 'sin_red', 'fuego_azul', 'cazador_cracks'],
     legendary: ['doble_jornada', 'invicto_temporada', 'jornada_primera', 'enciclopedia'],
   }
   for (const [rarity, codes] of Object.entries(want)) {

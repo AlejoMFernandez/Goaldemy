@@ -32,7 +32,7 @@ values
   ('ascenso',           'Ascenso',               'Ganá en Difícil todos los juegos contrarreloj',                                  80,  true),
 
   -- 🎮 Por juego
-  ('ojo_halcon',        'Ojo de halcón',         'Ganá Adiviná el Crack en 3 intentos o menos',                                    80,  true),
+  ('ojo_halcon',        'Ojo de halcón',         'Ganá Adiviná el Crack en 3 intentos o menos',                                    35,  true),
   ('cadena_oro',        'Cadena de oro',         'Completá la cadena de Mayor o Menor sin cortarla',                               80,  true),
   ('scout',             'Scout',                 'Acertá 10 cromos seguidos en Duelo de Stats sin un solo error',                  35,  true),
   ('once_gala',         'Once de gala',          'Completá el Once Ideal con más de 1 minuto de sobra',                            80,  true),
