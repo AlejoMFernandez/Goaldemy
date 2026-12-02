@@ -7,7 +7,7 @@
  *
  * CÓMO SUMAR UNA LIGA (no hay que tocar nada más):
  *   1. Buscá su id en FotMob (la URL fotmob.com/leagues/<id>/...) y verificalo:
- *      /fotmob/_next/data/{buildId}/en/leagues/{id}/overview.json
+ *      /api/fotmob?kind=league&id={id}&tab=overview  (npm run dev)
  *   2. Agregá un objeto en COMPETITIONS, en el bloque de su grupo, con un slug
  *      nuevo (kebab-case, sin tildes).
  *   3. Si es de un país que todavía no está en COUNTRY_FLAG_CODE, sumalo ahí

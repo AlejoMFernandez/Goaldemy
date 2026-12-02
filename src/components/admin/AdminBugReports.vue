@@ -16,6 +16,16 @@ const deleting = ref(false)
 const lightboxUrl = ref('')
 
 const origin = typeof window !== 'undefined' ? window.location.origin : ''
+// La url del reporte la escribe el usuario: nunca va cruda a un :href (javascript:…).
+// Sólo es link si es una ruta de ESTA app (mismo origen); si no, se muestra como texto.
+function sameOriginPath(raw) {
+  try {
+    const u = new URL(String(raw || ''), origin || 'https://fulvo.com.ar')
+    if (u.origin !== origin) return null
+    const path = u.pathname + u.search + u.hash
+    return path.startsWith('/') && !path.startsWith('//') ? path : null
+  } catch { return null }
+}
 
 const STATUS = {
   open:        { label: 'Abierto',     cls: 'bg-amber-500/15 text-amber-300 border-amber-400/30',   option: 'bg-amber-950 text-amber-300',   card: 'border-amber-500/30 bg-amber-500/10 text-amber-300' },
@@ -173,7 +183,10 @@ onMounted(load)
 
             <div v-if="r.contact || r.url" class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
               <span v-if="r.contact" class="text-slate-400">✉ {{ r.contact }}</span>
-              <a v-if="r.url" :href="r.url" target="_blank" rel="noopener" class="text-sky-400 hover:underline truncate max-w-[220px]">{{ r.url.replace(origin, '') || r.url }}</a>
+              <template v-if="r.url">
+                <a v-if="sameOriginPath(r.url)" :href="sameOriginPath(r.url)" target="_blank" rel="noopener noreferrer" class="text-sky-400 hover:underline truncate max-w-[220px]">{{ sameOriginPath(r.url) }}</a>
+                <span v-else class="truncate max-w-[220px] text-slate-400 select-all" :title="String(r.url)">{{ String(r.url).slice(0, 300) }}</span>
+              </template>
             </div>
           </div>
 

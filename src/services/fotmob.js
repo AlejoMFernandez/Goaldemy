@@ -1,18 +1,27 @@
 /**
- * FOTMOB (vía proxy /fotmob de vite.config.js / vercel.json).
+ * FOTMOB (vía /api/fotmob: Vercel Function con lista blanca, ver api/fotmob.js
+ * y api/_lib/fotmob-core.js; en `npm run dev` lo sirve un middleware de vite.config.js).
+ *
+ * El proxy sólo acepta 3 pedidos y siempre devuelve JSON (el HTML de FotMob y el
+ * buildId de Next se resuelven en el servidor, nunca bajo nuestro dominio):
+ *   ?kind=league&id=<n>&tab=table|stats|fixtures|overview
+ *   ?kind=team&id=<n>
+ *   ?kind=match&path=/matches/<slug>/<code>
+ * En la app nativa (Capacitor) el origen es https://localhost: se usa la URL
+ * absoluta de la web pública (publicOrigin()).
  *
  * El catálogo de ligas vive en UN solo lugar: services/competitions.js
  * (COMPETITIONS). Acá sólo se derivan de ahí las ligas del ticker del inicio
  * (`home: true`). Para sumar una liga: ver el comentario de competitions.js.
  *
  * Cada pestaña de FotMob (table/stats/fixtures/overview) se pide una sola vez
- * por liga cada CACHE_TTL_MS y las pedidas simultáneas se comparten (antes la
- * página de una liga bajaba fixtures y stats dos veces, y el hub de
- * competiciones disparaba ~30 descargas del HTML de FotMob para el buildId).
+ * por liga cada CACHE_TTL_MS y las pedidas simultáneas se comparten.
  */
 import { COMPETITIONS } from './competitions';
+import { isNative, publicOrigin } from './native';
 
-const PROXY_BASE = '/fotmob';
+const API_BASE = String(import.meta.env?.VITE_FOTMOB_API || '').trim()
+  || (isNative() ? `${publicOrigin()}/api/fotmob` : '/api/fotmob');
 const CACHE_TTL_MS = 25 * 1000;   // < 30 s: el refresco en vivo de CompetitionPage siempre trae datos nuevos
 const ERROR_TTL_MS = 10 * 1000;   // un error se recuerda poco, para no martillar a FotMob
 
@@ -27,45 +36,13 @@ const LEAGUES = Object.fromEntries(
 const ACTIVE_LEAGUES = Object.values(LEAGUES).filter(l => l.active);
 const PAUSED_LEAGUES = Object.values(LEAGUES).filter(l => !l.active);
 
-let _buildId = null;
-let _buildIdPromise = null;
-
-async function getBuildId() {
-  if (_buildId) return _buildId;
-  if (_buildIdPromise) return _buildIdPromise;
-  _buildIdPromise = (async () => {
-    try {
-      const html = await fetch(`${PROXY_BASE}/`).then(r => r.text());
-      const match = html.match(/"buildId"\s*:\s*"([^"]+)"/);
-      if (match) { _buildId = match[1]; return _buildId; }
-    } catch (e) {
-      console.warn('[fotmob] no se pudo obtener el buildId:', e?.message || e);
-    } finally {
-      _buildIdPromise = null;
-    }
-    return null;
-  })();
-  return _buildIdPromise;
+function apiUrl(params) {
+  return `${API_BASE}?${new URLSearchParams(params).toString()}`;
 }
 
 async function fetchFotMobRaw(leagueId, tab) {
-  const buildId = await getBuildId();
-  if (!buildId) throw new Error('Could not resolve FotMob buildId');
-  const url = `${PROXY_BASE}/_next/data/${buildId}/en/leagues/${leagueId}/${tab}.json`;
-  const response = await fetch(url);
-  if (!response.ok) {
-    if (response.status === 404) {
-      // FotMob redeployó: el buildId viejo ya no sirve
-      _buildId = null;
-      const retryBuildId = await getBuildId();
-      if (retryBuildId) {
-        const retryUrl = `${PROXY_BASE}/_next/data/${retryBuildId}/en/leagues/${leagueId}/${tab}.json`;
-        const retryResponse = await fetch(retryUrl);
-        if (retryResponse.ok) return retryResponse.json();
-      }
-    }
-    throw new Error(`FotMob API error: ${response.status}`);
-  }
+  const response = await fetch(apiUrl({ kind: 'league', id: String(leagueId), tab }), { credentials: 'omit' });
+  if (!response.ok) throw new Error(`FotMob API error: ${response.status}`);
   return response.json();
 }
 
@@ -288,10 +265,7 @@ export async function getLeagueOverview(leagueId) {
 
 export async function getTeamDetails(teamId) {
   try {
-    const buildId = await getBuildId();
-    if (!buildId) return null;
-    const url = `${PROXY_BASE}/_next/data/${buildId}/en/teams/${teamId}/overview.json`;
-    const response = await fetch(url);
+    const response = await fetch(apiUrl({ kind: 'team', id: String(teamId) }), { credentials: 'omit' });
     if (!response.ok) return null;
     const raw = await response.json();
     const pp = raw.pageProps || raw;
@@ -315,13 +289,10 @@ export async function getTeamDetails(teamId) {
 export async function getMatchDetails(pageUrl) {
   if (!pageUrl) return null;
   try {
-    const cleanUrl = pageUrl.split('#')[0];
-    const resp = await fetch(`${PROXY_BASE}${cleanUrl}`);
+    const cleanUrl = String(pageUrl).split('#')[0];
+    const resp = await fetch(apiUrl({ kind: 'match', path: cleanUrl }), { credentials: 'omit' });
     if (!resp.ok) return null;
-    const html = await resp.text();
-    const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-    if (!m) return null;
-    const data = JSON.parse(m[1]).props?.pageProps;
+    const data = (await resp.json())?.pageProps;
     if (!data?.general) return null;
     return parseMatchDetails(data);
   } catch (e) {
