@@ -16,7 +16,7 @@
  */
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
-import { NAV_TABS, isTabActive } from './nav-tabs'
+import { NAV_TABS, isTabActive, tabTarget } from './nav-tabs'
 import { desktopNav, toggleNavCollapsed } from './desktop-nav'
 import { shellState, loadShellStats, openSettings, tapHaptic } from './shell-state'
 import { getUnclaimedCount, notificationsState } from '../../stores/notifications'
@@ -43,6 +43,7 @@ const PLAY = NAV_TABS.find(t => t.center)
 const ITEMS = NAV_TABS.filter(t => !t.center)
 const isActive = (t) => isTabActive(t, route.path)
 const playActive = computed(() => isActive(PLAY))
+const playTo = computed(() => tabTarget(PLAY, !!shellState.user?.id))
 
 function compact(n) {
   const v = Number(n) || 0
@@ -189,8 +190,8 @@ onBeforeUnmount(() => {
       </template>
 
       <!-- JUGAR destacado (mismo disco que el TabBar) -->
-      <RouterLink :to="PLAY.to" class="dsb-play dsb-focusable" data-dsb-focus :class="{ 'is-active': playActive }"
-        :aria-current="playActive ? 'page' : undefined" aria-label="Jugar" @click="onNav($event, PLAY.to)">
+      <RouterLink :to="playTo" class="dsb-play dsb-focusable" data-dsb-focus :class="{ 'is-active': playActive }"
+        :aria-current="playActive ? 'page' : undefined" aria-label="Jugar" @click="onNav($event, playTo)">
         <span class="dsb-play-disc">
           <img class="dsb-play-logo" src="/iconclaro.png" alt="" aria-hidden="true" width="27" height="36" />
         </span>

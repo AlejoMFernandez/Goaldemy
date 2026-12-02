@@ -58,6 +58,7 @@ function busyProg(m) { return props.claiming === 'prog_' + m.code }
       <span class="mp-clock">{{ renewLabel }}</span>
     </div>
 
+    <p class="mp-note">Se completan jugando partidas de desafío. Cuando llegás a la meta aparece <b class="text-emerald-300">COBRAR</b>. Se renuevan cada día.</p>
     <div v-if="loading" class="mp-list">
       <div v-for="i in 4" :key="i" class="mp-skel h-[68px] border-b border-white/5"></div>
     </div>
@@ -80,7 +81,7 @@ function busyProg(m) { return props.claiming === 'prog_' + m.code }
         <MissionRow v-for="m in ongoing" :key="m.key" :mission="m" :busy="busyProg(m)"
           @claim="(ev) => emit('claim-progressive', m.raw, ev)" />
       </TransitionGroup>
-      <p class="mp-note">Al cobrar, la misión sube de nivel: más difícil y con más premio.</p>
+      <p class="mp-note">No se reinician: van sumando con cada partida. Al cobrar, la misión sube de nivel, con una meta más alta y más premio.</p>
     </template>
   </div>
 </template>
