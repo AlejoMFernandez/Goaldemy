@@ -297,7 +297,7 @@ export default {
     },
     async finishChallenge(result) {
       if (this.allowXp && this.xpEarned > 0) {
-        await awardXpBatch({ gameCode: 'connections', totalXp: this.xpEarned, corrects: this.corrects }).catch(() => {})
+        await awardXpBatch({ gameCode: 'connections', totalXp: this.xpEarned, corrects: this.corrects, sessionId: this.sessionId }).catch(() => {})
       }
       try {
         await completeChallengeSession(this.sessionId, this.score, this.xpEarned, { result, corrects: this.corrects })
