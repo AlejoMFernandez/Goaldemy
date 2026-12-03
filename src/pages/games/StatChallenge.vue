@@ -25,8 +25,6 @@ const POS_LABELS = { 0: 'ARQ', 1: 'DEF', 2: 'MED', 3: 'DEL' }
 const COUNT_MS = 700
 // El cromo se da vuelta en dos tiempos: se pliega (200ms) y se despliega ya
 // mostrando la cara (250ms) — mismos tiempos que el moodboard.
-const FLIP_OUT_MS = 200
-const FLIP_IN_MS = 250
 
 // Sólo cracks/conocidos, sin arqueros (con sus stats no hay forma de armar un
 // cromo adivinable), con volumen real y de la temporada en curso — nunca fame 3.
@@ -63,6 +61,15 @@ export default {
     isGuest() { return !getAuthUser()?.id },
     posLabel() { return POS_LABELS[this.currentCorrect?.positionId] ?? 'MED' },
     seasonText() { return seasonLabel(this.currentCorrect?.stats?.season) },
+    // Barras: escala fija por stat para que se puedan comparar ronda a ronda.
+    statTiles() {
+      const pct = (v, max) => Math.max(4, Math.min(100, Math.round((v / max) * 100)))
+      return [
+        { k: 'Goles', v: this.animGoals, w: pct(this.animGoals, 25), c: 'g' },
+        { k: 'Asistencias', v: this.animAssists, w: pct(this.animAssists, 15), c: 'a' },
+        { k: 'Partidos', v: this.animApps, w: pct(this.animApps, 40), c: 'p' },
+      ]
+    },
   },
   data() {
     return {
@@ -73,6 +80,7 @@ export default {
       answered: false,
       selectedValue: null,
       showFace: false,
+      lastOk: false,
       roundKey: 0,
       usedIds: new Set(),
       noData: false,
@@ -184,6 +192,7 @@ export default {
       this.answered = false
       this.selectedValue = null
       this.showFace = false
+      this.lastOk = false
       this.animGoals = 0
       this.animAssists = 0
       this.animApps = 0
@@ -203,15 +212,7 @@ export default {
       if (isSelected) return base + ' is-bad shake'
       return base + ' is-dim'
     },
-    flipCard() {
-      const el = this.$refs.cromo
-      if (!el || typeof el.animate !== 'function') { this.showFace = true; return }
-      el.animate([{ transform: 'rotateY(0)' }, { transform: 'rotateY(90deg)' }], { duration: FLIP_OUT_MS, easing: 'ease' })
-        .onfinish = () => {
-          this.showFace = true
-          el.animate([{ transform: 'rotateY(-90deg)' }, { transform: 'rotateY(0)' }], { duration: FLIP_IN_MS, easing: 'ease' })
-        }
-    },
+    flipCard() { this.showFace = true },
     choose(opt) {
       if (this.timeOver || this.answered) return
       if (this.shieldActive && opt.value !== String(this.currentCorrect.id)) {
@@ -226,8 +227,9 @@ export default {
       const prevStreak = this.streak
       const prevXp = this.xpEarned
       const ok = opt.value === String(this.currentCorrect.id)
+      this.lastOk = ok
+      this.flipCard()
       if (ok) {
-        this.flipCard()
         if (this.mode === 'challenge') celebrateCorrect()
         const nextStreak = (this.streak || 0) + 1
         if (this.allowXp) this.xpEarned += (this.difficultyConfig?.xpPerCorrect || 15)
@@ -313,7 +315,7 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="w-full max-w-3xl mx-auto self-start mt-3">
+    <div class="w-full max-w-xl lg:max-w-5xl mx-auto self-start mt-3">
       <div v-if="loading" class="text-center text-slate-300 py-12">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-300"></div>
         <p class="mt-3">Cargando...</p>
@@ -337,38 +339,61 @@ export default {
 
         <Transition name="round-fade" mode="out-in">
           <div :key="roundKey" v-if="currentCorrect" class="ds-grid">
-            <div ref="cromo" class="ds-cromo">
-              <div class="ds-top">
+            <div ref="cromo" class="ds-ficha" :class="{ 'is-lit': showFace, answered, 'is-win': answered && lastOk, 'is-miss': answered && !lastOk }">
+              <div class="ds-photo">
+                <img
+                  :src="currentCorrect.image"
+                  :alt="showFace ? currentCorrect.name : 'Jugador misterioso'"
+                  class="ds-sil"
+                  draggable="false" @dragstart.prevent @contextmenu.prevent
+                />
+                <span v-if="!showFace" class="ds-q">?</span>
+                <span v-if="showFace" class="ds-sweep" aria-hidden="true"></span>
                 <span class="ds-pos">{{ posLabel }}</span>
-                <span v-if="seasonText">{{ seasonText }}</span>
-              </div>
-              <div class="ds-mys" :class="{ 'is-lit': showFace }">
-                <img v-if="showFace" :src="currentCorrect.image" :alt="currentCorrect.name" />
-                <span v-else class="ds-q">?</span>
+                <span v-if="seasonText" class="ds-season">{{ seasonText }}</span>
+                <Transition name="ds-strip">
+                  <div v-if="answered" class="ds-strip">
+                    <img v-if="currentCorrect.teamLogo" :src="currentCorrect.teamLogo" alt="" class="ds-strip-crest" />
+                    <span class="ds-strip-k">{{ lastOk ? '¡Es él!' : 'Era' }}</span>
+                    <span class="ds-strip-n">{{ currentCorrect.name }}</span>
+                  </div>
+                </Transition>
               </div>
               <div class="ds-sts">
-                <div class="ds-st"><b>{{ animGoals }}</b><span>Goles</span></div>
-                <div class="ds-st"><b>{{ animAssists }}</b><span>Asist.</span></div>
-                <div class="ds-st"><b>{{ animApps }}</b><span>Partidos</span></div>
+                <div v-for="st in statTiles" :key="st.k" class="ds-st">
+                  <b>{{ st.v }}</b>
+                  <span>{{ st.k }}</span>
+                  <i class="ds-bar"><i :class="'ds-bar-fill ' + st.c" :style="{ width: st.w + '%' }"></i></i>
+                </div>
               </div>
             </div>
 
-            <div class="ds-ops">
+            <div class="ds-side">
+              <p class="ds-ask">¿De quién son estos números?</p>
               <Transition name="ds-hint">
                 <span v-if="hintVisible" class="ds-hint">Juega en {{ currentCorrect.teamName }}</span>
               </Transition>
-              <button
-                v-for="opt in options"
-                :key="opt.id"
-                :data-opt="opt.value"
-                :class="optionClass(opt)"
-                :disabled="answered || timeOver || eliminatedOptions.includes(opt.value)"
-                v-show="!eliminatedOptions.includes(opt.value)"
-                @click="choose(opt)"
-              >
-                <img :src="opt.image" :alt="opt.name" class="ds-op-av" />
-                <span class="ds-op-name">{{ opt.name }}</span>
-              </button>
+              <div class="ds-ops">
+                <button
+                  v-for="(opt, i) in options"
+                  :key="opt.id"
+                  :data-opt="opt.value"
+                  :class="optionClass(opt)"
+                  :style="{ '--d': (i * 70) + 'ms' }"
+                  :disabled="answered || timeOver || eliminatedOptions.includes(opt.value)"
+                  v-show="!eliminatedOptions.includes(opt.value)"
+                  @click="choose(opt)"
+                >
+                  <img :src="opt.image" alt="" class="ds-op-ph" draggable="false" />
+                  <span class="ds-op-foot">
+                    <img v-if="opt.teamLogo" :src="opt.teamLogo" alt="" class="ds-op-crest" />
+                    <span class="ds-op-name">{{ opt.name }}</span>
+                  </span>
+                  <span v-if="answered && isCorrectOption(opt)" class="ds-op-check" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </Transition>
@@ -425,101 +450,119 @@ export default {
 .ds-stage { display: grid; gap: 14px; container-type: inline-size; }
 .ds-stage.is-frozen { filter: grayscale(0.6) brightness(0.85); pointer-events: none; }
 
-.ds-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 16px;
-  align-items: center;
+.ds-grid { display: grid; gap: 12px; align-items: start; }
+@media (min-width: 1024px) {
+  .ds-grid { grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr); gap: 22px; align-items: stretch; }
 }
-@container (max-width: 560px) { .ds-grid { grid-template-columns: 1fr; } }
 
-.ds-cromo {
-  position: relative;
-  justify-self: center;
-  width: min(240px, 100%);
-  aspect-ratio: 5 / 7;
-  border-radius: 16px;
-  padding: 14px;
-  display: grid;
-  grid-template-rows: auto 1fr auto;
-  gap: 10px;
-  background: linear-gradient(160deg, #fcd34d, #b45309 60%, #78350f);
-  color: #1f1303;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5), inset 0 0 0 3px rgba(255, 255, 255, 0.35);
-  perspective: 600px;
-  backface-visibility: hidden;
+/* Ficha técnica: foto arriba, stats abajo */
+.ds-ficha {
+  border-radius: 22px; overflow: hidden;
+  background: linear-gradient(180deg, #1a2250, #0d1330);
+  border: 1px solid rgba(252, 211, 77, .25);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, .45);
+  display: flex; flex-direction: column;
+  transition: border-color .3s, box-shadow .3s;
 }
-.ds-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-family: var(--font-display, inherit);
-  font-weight: 800;
-  text-transform: uppercase;
-  font-size: 12px;
-  letter-spacing: 0.04em;
+.ds-ficha.is-win { border-color: #4ade80; box-shadow: 0 0 0 2px rgba(74, 222, 128, .35), 0 16px 36px rgba(0, 0, 0, .45); }
+.ds-ficha.is-miss { border-color: rgba(239, 68, 68, .7); }
+.ds-photo {
+  position: relative; height: 170px; overflow: hidden;
+  background: radial-gradient(70% 70% at 50% 30%, #2a3470, #0c1230);
 }
-.ds-pos { font-size: 20px; font-weight: 800; }
-.ds-mys {
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: rgba(31, 19, 3, 0.25);
-  overflow: hidden;
+@media (min-width: 1024px) { .ds-photo { flex: 1; height: auto; min-height: clamp(200px, calc(100vh - 470px), 360px); } }
+.ds-sil {
+  position: absolute; left: 50%; bottom: 0; height: 92%; width: auto; max-width: 70%;
+  transform: translateX(-50%); object-fit: contain; object-position: bottom;
+  filter: brightness(0) opacity(.55); transition: filter .6s ease, transform .6s cubic-bezier(.16, 1, .3, 1);
+  user-select: none; -webkit-mask-image: linear-gradient(180deg, #000 78%, transparent); mask-image: linear-gradient(180deg, #000 78%, transparent);
 }
-.ds-mys .ds-q { font-size: 56px; font-weight: 800; color: rgba(31, 19, 3, 0.45); }
-.ds-mys.is-lit { background: transparent; }
-.ds-mys img { width: 100%; height: 100%; object-fit: cover; }
-.ds-sts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.ds-st {
-  display: grid;
-  justify-items: center;
-  padding: 6px 2px;
-  border-radius: 8px;
-  background: rgba(31, 19, 3, 0.18);
+.ds-ficha.is-lit .ds-sil { filter: none; transform: translateX(-50%) scale(1.04); }
+.ds-ficha.answered .ds-sil { bottom: 46px; height: calc(92% - 46px); }
+@media (min-width: 1024px) { .ds-ficha.answered .ds-sil { bottom: 58px; height: calc(92% - 58px); } }
+.ds-q {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 84px; color: #fcd34d;
+  text-shadow: 0 6px 30px rgba(0, 0, 0, .6); animation: ds-q 2.4s ease-in-out infinite;
 }
-.ds-st b { font-size: 24px; line-height: 1; font-variant-numeric: tabular-nums; font-weight: 800; }
-.ds-st span { font-weight: 800; text-transform: uppercase; font-size: 10px; letter-spacing: 0.06em; }
+@media (min-width: 1024px) { .ds-q { font-size: 120px; } }
+@keyframes ds-q { 50% { transform: scale(1.06); } }
+.ds-sweep { position: absolute; inset: -20%; background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .6) 50%, transparent 60%); transform: translateX(-120%); pointer-events: none; animation: ds-sweep .8s ease-out forwards; }
+@keyframes ds-sweep { to { transform: translateX(120%); } }
+.ds-pos {
+  position: absolute; left: 12px; top: 12px; padding: 3px 10px; border-radius: 8px;
+  background: #fcd34d; color: #2a1700; font-family: var(--font-bug, inherit); font-weight: 800; font-size: 16px; letter-spacing: .04em;
+}
+.ds-season {
+  position: absolute; right: 12px; top: 15px; font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #9aa3c0;
+}
+.ds-strip {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 46px; padding: 0 14px;
+  display: flex; align-items: center; gap: 10px; background: linear-gradient(90deg, #15803d, #16a34a);
+}
+.ds-ficha.is-miss .ds-strip { background: linear-gradient(90deg, #7f1d1d, #b91c1c); }
+@media (min-width: 1024px) { .ds-strip { height: 58px; } }
+.ds-strip-crest { width: 26px; height: 26px; object-fit: contain; flex: none; }
+.ds-strip-k { font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 20px; text-transform: uppercase; color: #fff; flex: none; }
+.ds-strip-n { font-weight: 800; font-size: 16px; color: #fff; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 1024px) { .ds-strip-k { font-size: 26px; } .ds-strip-n { font-size: 20px; } .ds-strip-crest { width: 34px; height: 34px; } }
+.ds-strip-enter-active { transition: transform .45s cubic-bezier(.16, 1, .3, 1), opacity .3s; }
+.ds-strip-enter-from { transform: translateY(100%); opacity: 0; }
 
-.ds-ops { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; min-width: 0; }
+.ds-sts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: rgba(255, 255, 255, .06); }
+.ds-st { background: #111735; padding: 10px 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.ds-st b { font-family: var(--font-bug, inherit); font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; font-weight: 800; color: #fff; }
+.ds-st > span { font-size: 9.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #cbd5e1; }
+@media (min-width: 1024px) { .ds-st { padding: 14px 12px 16px; } .ds-st b { font-size: 44px; } .ds-st > span { font-size: 11px; } }
+.ds-bar { display: block; width: 100%; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.ds-bar-fill { display: block; height: 100%; border-radius: 3px; transition: width .15s linear; }
+.ds-bar-fill.g { background: linear-gradient(90deg, #f59e0b, #fcd34d); }
+.ds-bar-fill.a { background: linear-gradient(90deg, #38bdf8, #7dd3fc); }
+.ds-bar-fill.p { background: linear-gradient(90deg, #a78bfa, #c4b5fd); }
+
+.ds-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ds-ask { margin: 2px 0 0; text-align: center; font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #9aa3c0; }
+@media (min-width: 1024px) { .ds-ask { font-family: var(--font-shout); font-style: italic; font-size: 26px; letter-spacing: 0; text-transform: none; color: #fff; text-align: left; } }
 .ds-hint {
-  grid-column: 1 / -1;
-  justify-self: center;
-  font-size: 12.5px;
-  font-weight: 700;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(74, 222, 128, 0.18);
-  color: #bbf7d0;
-  margin-bottom: 2px;
+  align-self: center; font-size: 12.5px; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+  background: rgba(74, 222, 128, .18); color: #bbf7d0;
 }
-.ds-hint-enter-active, .ds-hint-leave-active { transition: opacity 0.2s ease; }
+.ds-hint-enter-active, .ds-hint-leave-active { transition: opacity .2s ease; }
 .ds-hint-enter-from, .ds-hint-leave-to { opacity: 0; }
 
+.ds-ops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 1024px) { .ds-ops { flex: 1; gap: 14px; grid-auto-rows: 1fr; } }
 .ds-op {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
-  min-width: 0;
-  max-width: 100%;
-  border-radius: 14px;
-  background: rgba(22, 29, 69, 0.7);
-  border: 2px solid rgba(255, 255, 255, 0.1);
-  color: #eef1ff;
-  cursor: pointer;
-  text-align: left;
-  font-weight: 600;
-  font-size: 14px;
-  transition: border-color 0.2s, background 0.2s, opacity 0.3s;
+  position: relative; height: 126px; border-radius: 18px; overflow: hidden; padding: 0; cursor: pointer; color: #fff; text-align: left;
+  background: radial-gradient(75% 65% at 50% 30%, #2a3470, #0c1230);
+  border: 2px solid rgba(255, 255, 255, .1);
+  animation: ds-deal .45s cubic-bezier(.22, 1.2, .36, 1) both; animation-delay: var(--d, 0ms);
+  transition: border-color .2s, opacity .35s, transform .2s, filter .35s;
 }
-.ds-op:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.3); }
+@media (min-width: 1024px) { .ds-op { height: auto; min-height: 150px; } }
+@keyframes ds-deal { from { opacity: 0; transform: translateY(14px) scale(.94); } }
+.ds-op:hover:not(:disabled) { border-color: rgba(252, 211, 77, .6); transform: translateY(-2px); }
+.ds-op:active:not(:disabled) { transform: scale(.97); }
+.ds-op:focus-visible { outline: 3px solid #fcd34d; outline-offset: 2px; }
 .ds-op:disabled { cursor: default; }
-.ds-op-av { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; background: #2d3a7c; flex: none; }
-.ds-op-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-op.is-ok { background: rgba(74, 222, 128, 0.2); border-color: #4ade80; }
-.ds-op.is-bad { background: rgba(239, 68, 68, 0.2); border-color: #ef4444; }
-.ds-op.is-dim { opacity: 0.35; }
+.ds-op-ph { position: absolute; left: 50%; bottom: 28px; height: calc(100% - 36px); width: auto; max-width: 80%; transform: translateX(-50%); object-fit: contain; object-position: bottom; user-select: none; }
+.ds-op-foot {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 10px 8px; display: flex; align-items: center; gap: 6px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .88));
+}
+.ds-op-crest { width: 20px; height: 20px; object-fit: contain; flex: none; }
+.ds-op-name { font-family: var(--font-display, inherit); font-weight: 800; font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (min-width: 1024px) { .ds-op-name { font-size: 18px; } .ds-op-crest { width: 26px; height: 26px; } }
+.ds-op-check { position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #16a34a; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.4); animation: ds-pop .4s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes ds-pop { from { transform: scale(0); } }
+.ds-op.is-ok { border-color: #4ade80; background: radial-gradient(75% 65% at 50% 30%, #166534, #0c1230); }
+.ds-op.is-bad { border-color: #ef4444; background: radial-gradient(75% 65% at 50% 30%, #7f1d1d, #0c1230); }
+.ds-op.is-dim { opacity: .35; filter: grayscale(.7); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-q, .ds-op, .ds-sweep, .ds-op-check { animation: none; }
+  .ds-sil { transition: none; }
+}
 
 .shake { animation: ds-shake 0.38s; }
 @keyframes ds-shake {
