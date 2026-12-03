@@ -216,27 +216,36 @@ export default {
       await this.$nextTick()
 
       const rowEl = this.$refs.solvedRows?.[this.solvedGroups.length - 1]
-      if (stage && rowEl && tiles.length === 4) {
+      let clones = []
+      if (stage && rowEl && tiles.length === 4 && !fx.reducedMotion) {
+        // 2 · Viajan grandes, en arco, hasta su lugar en la franja (que todavía no se ve)
         const stageRect = stage.getBoundingClientRect()
-        const targetRect = rowEl.getBoundingClientRect()
+        const rowRect = rowEl.getBoundingClientRect()
+        const slots = [...rowEl.querySelectorAll('.cx-band-p img')]
         await Promise.all(tiles.map((el, j) => new Promise((resolve) => {
           const r = el.getBoundingClientRect()
           const clone = el.cloneNode(true)
-          clone.classList.remove('cx-lift')
-          clone.style.cssText = `position:absolute;left:${r.left - stageRect.left}px;top:${r.top - stageRect.top}px;width:${r.width}px;height:${r.height}px;z-index:30;margin:0;pointer-events:none;`
+          clone.classList.remove('cx-lift', 'cx-tile-sel')
+          clone.style.cssText = `position:absolute;left:${r.left - stageRect.left}px;top:${r.top - stageRect.top}px;width:${r.width}px;height:${r.height}px;z-index:30;margin:0;pointer-events:none;border-color:#fcd34d;box-shadow:0 14px 26px rgba(0,0,0,.5);`
           stage.appendChild(clone)
+          clones.push(clone)
           el.style.visibility = 'hidden'
-          const dx = (targetRect.left - r.left) + (j - 1.5) * 24
-          const dy = targetRect.top - r.top
-          if (fx.reducedMotion) { clone.remove(); resolve(); return }
-          // 2 · Viajan en arco, una detrás de la otra
+          const slot = slots[j]?.getBoundingClientRect()
+          const tx = slot ? slot.left + slot.width / 2 : rowRect.left + rowRect.width * (j + 0.5) / 4
+          const ty = rowRect.top + rowRect.height / 2
+          const dx = tx - (r.left + r.width / 2)
+          const dy = ty - (r.top + r.height / 2)
+          const land = Math.min(1, (rowRect.height * 0.86) / r.height)
           const anim = clone.animate([
-            { transform: 'translate(0,0) scale(1.06)', opacity: 1 },
-            { transform: `translate(${dx * 0.55}px, ${dy * 0.55 - 46}px) scale(.8)`, opacity: 1, offset: 0.55 },
-            { transform: `translate(${dx}px, ${dy}px) scale(.35)`, opacity: 0 },
-          ], { duration: 520, delay: j * 70, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' })
-          anim.onfinish = () => { clone.remove(); resolve() }
+            { transform: 'translate(0,0) scale(1.06)' },
+            { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 50}px) scale(${(1 + land) / 2}) rotate(${j % 2 ? 4 : -4}deg)`, offset: 0.5 },
+            { transform: `translate(${dx}px, ${dy}px) scale(${land})` },
+          ], { duration: 560, delay: j * 80, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' })
+          anim.onfinish = () => resolve()
         })))
+        await new Promise(r => setTimeout(r, 120))
+      } else {
+        tiles.forEach(el => { el.style.visibility = 'hidden' })
       }
 
       playCorrectSound()
@@ -244,6 +253,15 @@ export default {
       this.remainingPlayers = this.remainingPlayers.filter(p => !selIds.includes(p.id))
       const solved = this.solvedGroups[this.solvedGroups.length - 1]
       solved.pending = false
+      // 3 · La franja se arma detrás y las fichas se funden en sus avatares
+      clones.forEach((c, j) => {
+        const t = getComputedStyle(c).transform
+        const fade = c.animate([
+          { transform: t === 'none' ? 'none' : t, opacity: 1 },
+          { transform: `${t === 'none' ? '' : t} scale(.32)`, opacity: 0 },
+        ], { duration: 320, delay: 140 + j * 50, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' })
+        fade.onfinish = () => c.remove()
+      })
       this.corrects++
       let gained = 0
       if (this.allowXp) { gained = this.difficultyConfig?.xpPerGroup || 50; this.xpEarned += gained }
@@ -346,7 +364,7 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="w-full max-w-xl mx-auto self-start mt-3">
+    <div class="w-full max-w-xl lg:max-w-4xl mx-auto self-start mt-3">
 
       <div v-if="loading" class="text-center text-slate-300 py-12">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-300"></div>
@@ -363,7 +381,7 @@ export default {
                :style="{ background: sg.color, color: sg.textColor }">
             <div class="cx-band-lbl">{{ sg.revealedLabel }}</div>
             <div class="cx-band-ps">
-              <span v-for="(p, k) in sg.players" :key="p.id" class="cx-band-p" :style="{ animationDelay: (120 + k * 60) + 'ms' }">
+              <span v-for="(p, k) in sg.players" :key="p.id" class="cx-band-p" :style="{ animationDelay: (260 + k * 60) + 'ms' }">
                 <img :src="p.image" :alt="p.name" @error="e => e.target.style.visibility = 'hidden'" />
                 <span>{{ surname(p.name) }}</span>
               </span>
@@ -373,19 +391,19 @@ export default {
         </TransitionGroup>
 
         <!-- 4x4 grid -->
-        <div v-if="remainingPlayers.length" class="grid grid-cols-4 gap-1.5">
+        <div v-if="remainingPlayers.length" class="cx-board grid grid-cols-4 gap-1.5 lg:gap-2.5">
           <button v-for="p in remainingPlayers" :key="p.id" :ref="el => setTileRef(p.id, el)"
                   :class="[
-                    'cx-tile group relative aspect-square rounded-xl overflow-hidden border-2 transition-all duration-150',
+                    'cx-tile group relative rounded-xl overflow-hidden border-2 transition-all duration-150',
                     isSelected(p) ? 'cx-tile-sel' : 'border-white/10 hover:border-white/25',
-                    (gameOver || busy) ? 'pointer-events-none opacity-60' : 'cursor-pointer active:scale-95'
+                    gameOver ? 'pointer-events-none opacity-60' : busy ? 'pointer-events-none' : 'cursor-pointer active:scale-95'
                   ]"
                   @click="toggleSelect(p)">
             <img :src="p.image" :alt="p.name"
-                 class="w-full h-full object-cover bg-slate-700"
+                 class="w-full h-full object-cover object-top"
                  @error="e => e.target.src = ''" />
             <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-1.5 pt-5 pb-1 pointer-events-none">
-              <span class="text-white text-[10px] font-semibold leading-tight truncate block text-center">{{ surname(p.name) }}</span>
+              <span class="cx-nm text-white text-[10px] font-semibold leading-tight truncate block text-center">{{ surname(p.name) }}</span>
             </div>
             <div v-if="isSelected(p)"
                  class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-amber-300 flex items-center justify-center">
@@ -459,7 +477,7 @@ export default {
 .cx-band-lbl { min-height: 1.1em; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 19px; line-height: 1; text-transform: uppercase; letter-spacing: .02em; }
 .cx-band-ps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .cx-band-p { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11px; font-weight: 700; animation: cx-pop .4s cubic-bezier(.22, 1.2, .36, 1) both; }
-.cx-band-p img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; flex: none; background: rgba(0,0,0,.18); box-shadow: 0 0 0 1.5px rgba(0,0,0,.2); }
+.cx-band-p img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; object-position: top; flex: none; background: #0c1230; box-shadow: 0 0 0 1.5px rgba(0,0,0,.2); }
 .cx-band-p span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 640px) { .cx-band-lbl { font-size: 22px; } .cx-band-p { font-size: 13px; } .cx-band-p img { width: 30px; height: 30px; } }
 @keyframes cx-pop { from { opacity: 0; transform: translateY(8px) scale(.6); } to { opacity: 1; transform: none; } }
@@ -486,6 +504,13 @@ export default {
   80% { transform: translateX(4px); }
 }
 
+.cx-tile { background: radial-gradient(75% 65% at 50% 30%, #2a3470, #0c1230); aspect-ratio: 1; }
+/* Compu: fichas apaisadas que entran en el alto de la pantalla (14" incluida) */
+@media (min-width: 1024px) {
+  .cx-tile { aspect-ratio: auto; height: clamp(84px, calc((100vh - 330px) / 4), 150px); }
+  .cx-nm { font-size: 13px; }
+  .cx-band { min-height: 64px; }
+}
 .cx-tile { transition: transform 200ms cubic-bezier(.34,1.56,.64,1), box-shadow 200ms, border-color 150ms; }
 .cx-tile-sel { border-color: var(--play-400, #fcd34d); transform: translateY(-4px) scale(1.04); box-shadow: 0 0 0 3px var(--play-400, #fcd34d), 0 10px 20px rgba(0,0,0,.5); z-index: 10; }
 

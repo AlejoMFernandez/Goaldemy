@@ -20,7 +20,8 @@ import { presenceState } from '../../services/presence'
 import { friendlyNameForSlug, gameRouteForSlug } from '../../services/games'
 import { isChallengeAvailable } from '../../services/game-modes'
 import { isGameUnlocked, getGameUnlockLevel } from '../../services/level-rewards'
-import { fetchConversation, sendDirectMessage, subscribeConversation, markConversationRead } from '../../services/direct-messages'
+import { fetchConversation, sendDirectMessage, subscribeConversation, markConversationRead, openTypingChannel } from '../../services/direct-messages'
+import { playSocial } from '../../services/social-sounds'
 import { encodeCard, decodeCard, isSentToday } from '../../services/chat-cards'
 import { publicName, initialOf } from '../../services/social-hub'
 import { tap, success as hapticSuccess } from '../../services/haptics'
@@ -38,6 +39,7 @@ const CHAT_SAFETY_ENABLED = false
 
 let unsubscribeAuth = () => {}
 let unsubscribeDM = () => {}
+let typingCh = null
 
 export default {
   name: 'DirectChat',
@@ -63,6 +65,9 @@ export default {
       selectedMsgId: null,
       report: { open: false, messageId: null, preview: '' },
       isLg: typeof window !== 'undefined' && !!window.matchMedia?.('(min-width: 1024px)').matches,
+      peerTyping: false,
+      freshIds: {},
+      quickReplies: ['🔥', '😂', '⚽', 'GG', '¿Revancha?'],
       _loadingChat: false,
       _lastPeerId: null,
       _debounceTimer: null,
@@ -160,6 +165,20 @@ export default {
     scrollToEnd() {
       this.$nextTick(() => { const el = this.$refs.chatContainer; if (el) el.scrollTop = el.scrollHeight })
     },
+    markFresh(id) {
+      this.freshIds = { ...this.freshIds, [id]: true }
+      setTimeout(() => { const f = { ...this.freshIds }; delete f[id]; this.freshIds = f }, 700)
+    },
+    onType() { if (this.newMessage.content) typingCh?.ping() },
+    sendQuick(text) {
+      playSocial('reaction', { haptic: true })
+      this.sendContent(text)
+    },
+    attachTyping(peerId) {
+      try { typingCh?.close() } catch {}
+      this.peerTyping = false
+      typingCh = openTypingChannel(this.user?.id, peerId, (on) => { this.peerTyping = on; if (on) this.scrollToEnd() })
+    },
     async handleSubmit() {
       const raw = this.newMessage.content || ''
       const text = raw.replace(/\s+$/g, '')
@@ -172,7 +191,10 @@ export default {
         id: `temp-${Date.now()}`, sender_id: this.user.id, recipient_id: this.peer.id, content: text,
         created_at: new Date().toISOString(), read: false, optimistic: true, failed: false,
       }
+      this.markFresh(temp.id)
       this.messages.push(temp)
+      playSocial('msgSent', { haptic: true })
+      try { typingCh?.stop() } catch {}
       this.scrollToEnd()
       try {
         const res = await sendDirectMessage(this.peer.id, text)
@@ -255,6 +277,7 @@ export default {
       await this.refreshModeration()
       await this.loadConversation(peerId)
       this.attachRealtime(peerId)
+      this.attachTyping(peerId)
       this._loadingChat = false
       if (this.$route.query.retar === '1') {
         this.preferReto = true
@@ -276,7 +299,10 @@ export default {
             if (idx !== -1) this.messages.splice(idx, 1, { ...row })
             else this.messages.push(row)
           } else {
+            this.peerTyping = false
+            this.markFresh(row.id)
             this.messages.push(row)
+            playSocial('msgIn')
           }
           this.scrollToEnd()
           if (row.recipient_id === this.user.id) {
@@ -300,6 +326,7 @@ export default {
   unmounted() {
     try { unsubscribeAuth() } catch {}
     try { unsubscribeDM() } catch {}
+    try { typingCh?.close() } catch {} typingCh = null
     document.removeEventListener('keydown', this.onKey)
     if (shellState.embeddedChatPeer === this._lastPeerId) shellState.embeddedChatPeer = null
     if (this._debounceTimer) clearTimeout(this._debounceTimer)
@@ -388,9 +415,9 @@ export default {
           <span class="chat-day">{{ g.label }}</span>
           <template v-for="it in g.items" :key="it.m.id">
             <ChatCard v-if="it.card" :card="it.card" :own="it.own" :peer-name="peerFirst" :expired="it.card.kind === 'reto' && retoExpired(it)"
-              :busy="accepting === it.card.slug" class="chat-in" @accept="acceptReto" />
-            <div v-else-if="it.own || !modAvailable" class="chat-bubble chat-in" :class="it.own ? 'is-own' : 'is-peer'">{{ it.m.content }}</div>
-            <button v-else type="button" class="chat-bubble chat-in is-peer is-tappable" :class="selectedMsgId === it.m.id ? 'is-sel' : ''"
+              :busy="accepting === it.card.slug" :class="freshIds[it.m.id] ? (it.own ? 'chat-out' : 'chat-in') : ''" @accept="acceptReto" />
+            <div v-else-if="it.own || !modAvailable" class="chat-bubble" :class="[it.own ? 'is-own' : 'is-peer', freshIds[it.m.id] ? (it.own ? 'chat-out' : 'chat-in') : '', it.m.optimistic && !it.m.failed ? 'is-sending' : '']">{{ it.m.content }}</div>
+            <button v-else type="button" class="chat-bubble is-peer is-tappable" :class="[selectedMsgId === it.m.id ? 'is-sel' : '', freshIds[it.m.id] ? 'chat-in' : '']"
               :aria-expanded="selectedMsgId === it.m.id" aria-label="Mensaje. Tocá para ver opciones" @click="selectMsg(it.m)"><span>{{ it.m.content }}</span></button>
             <button v-if="!it.own && selectedMsgId === it.m.id" type="button" class="chat-msg-report" @click="openReport(it.m)">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-1.5 4L16 12H5"/></svg>Reportar mensaje
@@ -398,10 +425,20 @@ export default {
             <span v-if="it.own && (it.m.failed || it.m.id === lastOwnId)" class="chat-meta" :class="it.m.failed ? 'text-red-400' : ''">
               <template v-if="it.m.failed">No se envió</template>
               <template v-else-if="it.m.optimistic">Enviando…</template>
-              <template v-else>{{ it.m.read ? 'Visto' : 'Enviado' }} {{ formatTimeOnly(it.m.created_at) }}</template>
+              <template v-else>
+                <span :class="it.m.read ? 'chat-seen' : ''">{{ it.m.read ? 'Visto' : 'Enviado' }}</span>
+                <svg v-if="it.m.read" class="chat-ticks" width="16" height="11" viewBox="0 0 24 16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 8l5 5L15 3M9 13l1 1L22 3"/></svg>
+                <svg v-else width="12" height="11" viewBox="0 0 16 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 7.5L5 11.5L11 3.5"/></svg>
+                {{ formatTimeOnly(it.m.created_at) }}
+              </template>
             </span>
           </template>
         </template>
+        <Transition name="chat-typing">
+          <div v-if="peerTyping" class="chat-bubble is-peer chat-typing" role="status" :aria-label="`${peerFirst} está escribiendo`">
+            <span class="chat-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </div>
+        </Transition>
       </div>
     </main>
 
@@ -411,13 +448,17 @@ export default {
       <button type="button" class="chat-unblock" :disabled="blockBusy" @click="doUnblock">Desbloquear</button>
     </div>
 
+    <!-- Respuestas rápidas -->
+    <div v-if="!peerBlocked && !loading" class="chat-quick" aria-label="Respuestas rápidas">
+      <button v-for="q in quickReplies" :key="q" type="button" class="chat-chip" @click="sendQuick(q)">{{ q }}</button>
+    </div>
     <!-- Escribir -->
-    <form v-else class="chat-foot" action="#" @submit.prevent="handleSubmit">
+    <form v-if="!peerBlocked" class="chat-foot" action="#" @submit.prevent="handleSubmit">
       <ChatShareSheet :open="sheetOpen" :prefer-reto="preferReto" @close="sheetOpen = false" @send="sendCard" />
       <button type="button" class="chat-att" :class="sheetOpen ? 'is-on' : ''" aria-label="Adjuntar un juego de hoy" aria-haspopup="dialog" :aria-expanded="sheetOpen" aria-controls="chat-share-sheet" @click="toggleSheet(false)">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
       </button>
-      <input v-model="newMessage.content" type="text" class="chat-input" aria-label="Escribir mensaje" :placeholder="`Escribile a ${peerFirst}…`" enterkeyhint="send" maxlength="1000" />
+      <input v-model="newMessage.content" type="text" class="chat-input" aria-label="Escribir mensaje" :placeholder="`Escribile a ${peerFirst}…`" enterkeyhint="send" maxlength="1000" @input="onType" />
       <button type="submit" class="chat-send" aria-label="Enviar mensaje" :disabled="!newMessage.content.trim()">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l16-8-6 16-3-6.5z"/></svg>
       </button>
@@ -458,8 +499,9 @@ export default {
 .chat-ib { width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; display: grid; place-items: center; color: #e2e8f0; }
 .chat-ib.text-amber-400 { color: #fbbf24; }
 .chat-dot { position: absolute; right: -3px; bottom: -3px; width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid #0b1220; }
-.st-on { background: #22c55e; } .st-play { background: #22d3ee; } .st-off { background: #475569; }
-.stc-on { color: #4ade80; } .stc-play { color: #67e8f9; } .stc-off { color: #64748b; }
+.st-on { background: #22c55e; } .st-play { background: #fcd34d; animation: chat-live 1.6s ease-out infinite; } .st-off { background: #475569; }
+.stc-on { color: #4ade80; } .stc-play { color: #fcd34d; } .stc-off { color: #64748b; }
+@keyframes chat-live { 0% { box-shadow: 0 0 0 0 rgba(252,211,77,.7); } 70%, 100% { box-shadow: 0 0 0 6px rgba(252,211,77,0); } }
 .chat-lvl { flex-shrink: 0; height: 18px; padding: 0 5px; border-radius: 5px; background: linear-gradient(180deg, #818cf8, #4f46e5); border: 1px solid #c7d2fe; font-family: var(--font-shout); font-weight: 800; font-size: 12px; line-height: 16px; color: #fff; }
 .chat-menu {
   position: absolute; z-index: 9; top: calc(env(safe-area-inset-top, 0px) + 58px); right: 10px; width: 230px; border-radius: 16px; padding: 6px;
@@ -476,11 +518,27 @@ export default {
 .chat-day { align-self: center; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,0.06); font-size: 11px; font-weight: 700; color: #94a3b8; margin: 6px 0 4px; }
 .chat-bubble { max-width: 76%; padding: 9px 12px; border-radius: 16px; font-size: 14px; line-height: 1.35; white-space: pre-line; overflow-wrap: anywhere; }
 .chat-bubble.is-peer { align-self: flex-start; border-bottom-left-radius: 4px; background: #16213a; border: 1px solid rgba(255,255,255,0.07); }
-.chat-bubble.is-own { align-self: flex-end; border-bottom-right-radius: 4px; background: linear-gradient(180deg, rgba(252,211,77,0.24), rgba(245,158,11,0.16)); border: 1px solid rgba(251,191,36,0.4); color: #fef3c7; }
+.chat-bubble.is-own { align-self: flex-end; border-bottom-right-radius: 4px; background: linear-gradient(180deg, #fde68a, #f59e0b); color: #2a1700; font-weight: 600; box-shadow: 0 4px 14px rgba(245,158,11,0.18); }
+.chat-bubble.is-sending { opacity: .8; }
+.chat-seen { color: #4ade80; font-weight: 700; }
+.chat-ticks { color: #4ade80; display: inline-block; vertical-align: -1px; animation: chat-seen .4s ease; }
+@keyframes chat-seen { 50% { transform: scale(1.35); } }
+.chat-typing { padding: 12px 14px; }
+.chat-dots { display: inline-flex; gap: 4px; }
+.chat-dots i { width: 7px; height: 7px; border-radius: 50%; background: #9aa3c0; animation: chat-dot 1.2s ease-in-out infinite; }
+.chat-dots i:nth-child(2) { animation-delay: .15s; } .chat-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes chat-dot { 0%, 60%, 100% { transform: none; opacity: .5; } 30% { transform: translateY(-4px); opacity: 1; } }
+.chat-typing-enter-active, .chat-typing-leave-active { transition: opacity .2s, transform .25s cubic-bezier(.22,1.2,.36,1); }
+.chat-typing-enter-from, .chat-typing-leave-to { opacity: 0; transform: translateY(8px) scale(.9); }
+.chat-quick { flex-shrink: 0; display: flex; gap: 6px; padding: 8px 10px 0; overflow-x: auto; scrollbar-width: none; background: #0d1526; border-top: 1px solid rgba(255,255,255,0.07); }
+.chat-quick::-webkit-scrollbar { display: none; }
+.chat-chip { flex-shrink: 0; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); color: #eef1ff; font-size: 14px; font-weight: 800; transition: transform .15s, background .15s; }
+.chat-chip:active { transform: scale(.9); background: rgba(252,211,77,0.16); }
+@media (hover: hover) { .chat-chip:hover { background: rgba(252,211,77,0.14); border-color: rgba(252,211,77,0.35); } }
 .chat-meta { align-self: flex-end; font-size: 10.5px; color: #64748b; margin-top: -2px; }
 .chat-foot {
   position: relative; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; gap: 8px;
-  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); background: #0d1526; border-top: 1px solid rgba(255,255,255,0.07);
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)); background: #0d1526;
 }
 .chat-att { position: relative; z-index: 8; width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.04); color: #e2e8f0; display: grid; place-items: center; transition: background-color .2s ease, border-color .2s ease, color .2s ease; }
 .chat-att svg { transition: transform .2s ease; }
@@ -502,12 +560,14 @@ export default {
 .chat-c-no { min-height: 48px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.14); color: #e2e8f0; font-weight: 700; }
 .chat-c-yes { min-height: 48px; border-radius: 12px; background: #dc2626; color: #fff; font-weight: 800; }
 .chat-c-yes:disabled, .chat-c-no:disabled { opacity: .4; }
-.chat-in { animation: chat-in .3s cubic-bezier(.2,.8,.2,1) both; }
-@keyframes chat-in { from { opacity: 0; transform: translateY(8px) scale(.97); } to { opacity: 1; transform: none; } }
+.chat-in { animation: chat-in .42s cubic-bezier(.22,1.2,.36,1) both; transform-origin: bottom left; }
+.chat-out { animation: chat-out .38s cubic-bezier(.22,1.2,.36,1) both; transform-origin: bottom right; }
+@keyframes chat-in { from { opacity: 0; transform: translateY(10px) scale(.85); } }
+@keyframes chat-out { from { opacity: 0; transform: translate(14px, 12px) scale(.8); } }
 .chat-pop-enter-active, .chat-pop-leave-active { transition: opacity .16s ease, transform .16s ease; transform-origin: top right; }
 .chat-pop-enter-from, .chat-pop-leave-to { opacity: 0; transform: scale(.95); }
 @media (prefers-reduced-motion: reduce) {
-  .chat-in { animation: none; }
+  .chat-in, .chat-out, .chat-dots i, .chat-ticks, .st-play { animation: none; }
   .chat-att, .chat-att svg { transition: none; }
   .chat-pop-enter-active, .chat-pop-leave-active { transition: opacity .1s ease; }
   .chat-pop-enter-from, .chat-pop-leave-to { transform: none; }

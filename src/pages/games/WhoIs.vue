@@ -250,7 +250,7 @@ export default {
 
         <div class="wi-layout">
         <Transition name="round-fade" mode="out-in">
-          <div :key="roundKey" ref="card" class="wi-stage" :class="{ lit, lost: answered && lost }">
+          <div :key="roundKey" ref="card" class="wi-stage" :class="{ lit, answered, lost: answered && lost }">
             <div class="wi-sil">
               <img
                 v-if="current"
@@ -350,8 +350,11 @@ export default {
 .wi-stage { position: relative; height: 300px; border-radius: 22px; overflow: hidden; background: radial-gradient(70% 60% at 50% 35%, #2a3470, #0c1230); border: 1.5px solid rgba(255, 255, 255, .1); box-shadow: 0 16px 36px rgba(0, 0, 0, .45); transition: border-color .4s, box-shadow .4s; }
 .wi-stage.lit { border-color: rgba(74, 222, 128, .6); box-shadow: 0 0 50px rgba(74, 222, 128, .2); }
 .wi-stage.lost { border-color: rgba(248, 113, 113, .5); box-shadow: none; }
-@media (min-width: 1024px) { .wi-stage { height: 520px; border-radius: 26px; } }
-.wi-sil { position: absolute; left: 50%; top: 54px; bottom: 0; width: min(62%, 300px); transform: translateX(-50%); }
+@media (min-width: 1024px) { .wi-stage { height: clamp(320px, calc(100vh - 175px), 560px); border-radius: 26px; } }
+.wi-sil { position: absolute; left: 50%; top: 54px; bottom: 0; width: min(62%, 300px); transform: translateX(-50%); transition: bottom .45s cubic-bezier(.16, 1, .3, 1); }
+.wi-stage.answered .wi-sil { bottom: 58px; }
+.wi-stage.answered .wi-pos { opacity: 0; }
+@media (min-width: 1024px) { .wi-stage.answered .wi-sil { bottom: 78px; } }
 .wi-sil img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: filter .6s; user-select: none; -webkit-mask-image: linear-gradient(180deg, #000 75%, transparent); mask-image: linear-gradient(180deg, #000 75%, transparent); }
 .wi-sil .wi-q { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 110px; color: rgba(252, 211, 77, .9); text-shadow: 0 6px 30px rgba(0, 0, 0, .6); }
 .wi-sweep { position: absolute; inset: -20%; background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .75) 50%, transparent 60%); transform: translateX(-120%); pointer-events: none; animation: wi-sweep .8s ease-out; }
@@ -364,12 +367,12 @@ export default {
 .wi-t { font-family: var(--font-title, inherit); font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #fff; }
 .wi-pos { position: absolute; left: 12px; bottom: 14px; padding: 6px 14px; border-radius: 14px; background: #fcd34d; color: #2a1700; font-family: var(--font-bug); font-weight: 800; font-size: 22px; line-height: 1; }
 @media (min-width: 1024px) {
-  .wi-chip { top: 20px; gap: 14px; padding: 12px 18px 12px 12px; border-radius: 18px; }
-  .wi-chip.tl { left: 20px; } .wi-chip.tr { right: 20px; }
-  .wi-crest { width: 60px; height: 60px; } .wi-flag { width: 60px; height: 40px; border-radius: 6px; }
-  .wi-t { font-size: 24px; }
-  .wi-pos { left: 20px; bottom: 22px; font-size: 32px; padding: 8px 18px; }
-  .wi-sil { top: 110px; }
+  .wi-chip { top: 18px; gap: 10px; padding: 8px 14px 8px 9px; border-radius: 16px; }
+  .wi-chip.tl { left: 18px; } .wi-chip.tr { right: 18px; }
+  .wi-crest { width: 40px; height: 40px; } .wi-flag { width: 40px; height: 27px; border-radius: 4px; }
+  .wi-t { font-size: 18px; }
+  .wi-pos { left: 18px; bottom: 18px; font-size: 26px; padding: 6px 14px; }
+  .wi-sil { top: 84px; }
 }
 .wi-deal { animation: wi-deal .5s cubic-bezier(.22, 1.2, .36, 1) both; animation-delay: var(--d, 0s); }
 @keyframes wi-deal { from { opacity: 0; transform: translateY(14px) scale(.9) rotate(-2deg); } to { opacity: 1; transform: none; } }
@@ -384,10 +387,10 @@ export default {
 .wi-extra span.on { border: 1px solid rgba(252, 211, 77, .35); background: rgba(252, 211, 77, .12); color: #fde68a; font-family: var(--font-bug); font-size: 18px; letter-spacing: 0; text-transform: none; }
 
 /* Nombre revelado: franja a lo ancho, abajo del escenario */
-.wi-name { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 12px 16px; background: linear-gradient(90deg, #16a34a, #15803d); animation: wi-slam .45s cubic-bezier(.16, 1, .3, 1) both; z-index: 2; }
+.wi-name { position: absolute; left: 0; right: 0; bottom: 0; height: 58px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 16px; background: linear-gradient(90deg, #16a34a, #15803d); animation: wi-slam .45s cubic-bezier(.16, 1, .3, 1) both; z-index: 2; }
 .wi-name-k { flex: none; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 16px; text-transform: uppercase; padding: 4px 8px; border-radius: 6px; background: #bbf7d0; color: #052e16; }
-.wi-name-n { font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 28px; line-height: 1; text-transform: uppercase; color: #fff; overflow-wrap: anywhere; }
-@media (min-width: 1024px) { .wi-name { padding: 18px 24px; } .wi-name-n { font-size: 44px; } .wi-name-k { font-size: 22px; } }
+.wi-name-n { font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 26px; line-height: 1; text-transform: uppercase; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@media (min-width: 1024px) { .wi-name { height: 78px; padding: 0 24px; } .wi-name-n { font-size: 40px; } .wi-name-k { font-size: 20px; } }
 .wi-name.lost { background: linear-gradient(90deg, #b91c1c, #7f1d1d); }
 .wi-name.lost .wi-name-k { background: #fecaca; color: #450a0a; }
 @keyframes wi-slam { from { opacity: 0; transform: translateY(100%); } to { opacity: 1; transform: none; } }

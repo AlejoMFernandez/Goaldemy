@@ -79,7 +79,7 @@ watch(() => route.path, (to, from) => {
             <UserAvatar :size="36" :glow="false" :avatar-url="shellState.user?.avatar_url || ''" :initial="initial"
               :frame-key="shellState.equipped.frameKey" :icon-glyph="shellState.equipped.iconGlyph" :icon-bg="shellState.equipped.iconBg" :frame-premium="shellState.equipped.framePremium"
               :level="Number(shellState.stats.level) || null" :streak="Number(shellState.stats.streak) || 0" />
-            <span v-if="shellState.notifCount > 0" class="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[#0b1220]" aria-hidden="true"></span>
+            <span v-if="shellState.notifCount > 0" :key="'tp' + shellState.notifPing" class="fv-bump absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[#0b1220]" aria-hidden="true"></span>
           </button>
         </div>
       </template>

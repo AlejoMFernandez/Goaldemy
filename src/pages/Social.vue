@@ -227,9 +227,9 @@ onBeforeUnmount(() => { clearInterval(tick); clearTimeout(copiedTimer); clearTim
     <header class="flex flex-col gap-3 pt-1">
       <div class="flex items-center justify-between">
         <h1 class="font-display font-bold text-2xl text-white">Social</h1>
-        <RouterLink v-if="logged" to="/notifications" class="soc-bell" :aria-label="shellState.notifCount ? `Notificaciones, ${shellState.notifCount} sin leer` : 'Notificaciones'" @click="tapHaptic()">
+        <RouterLink v-if="logged" to="/notifications" class="soc-bell" :class="{ 'fv-ring': shellState.notifPing }" :key="'bell' + (shellState.notifPing || 0)" :aria-label="shellState.notifCount ? `Notificaciones, ${shellState.notifCount} sin leer` : 'Notificaciones'" @click="tapHaptic()">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 004 0"/></svg>
-          <span v-if="shellState.notifCount > 0" class="soc-bell-n">{{ shellState.notifCount > 9 ? '9+' : shellState.notifCount }}</span>
+          <span v-if="shellState.notifCount > 0" class="soc-bell-n fv-bump">{{ shellState.notifCount > 9 ? '9+' : shellState.notifCount }}</span>
         </RouterLink>
       </div>
       <div class="soc-seg" role="tablist" aria-label="Secciones de Social">

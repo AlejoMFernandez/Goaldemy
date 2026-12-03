@@ -248,7 +248,7 @@ onBeforeUnmount(() => {
               <span v-if="collapsed && notifCount > 0" class="dsb-pip" aria-hidden="true"></span>
             </span>
             <span class="dsb-label">Notificaciones</span>
-            <span v-if="notifCount > 0" class="dsb-badge" :aria-label="`${notifCount} nuevas`">{{ badgeText(notifCount) }}</span>
+            <span v-if="notifCount > 0" :key="'nb' + notifCount" class="dsb-badge fv-bump" :aria-label="`${notifCount} nuevas`">{{ badgeText(notifCount) }}</span>
             <span class="dsb-tip" aria-hidden="true">Notificaciones</span>
           </RouterLink>
         </li>

@@ -4,7 +4,33 @@ import { notificationsState, removeNotification } from '../stores/notifications'
 import { requestOpenChat } from '../stores/sidebar'
 import UserAvatar from './common/UserAvatar.vue'
 
-const items = computed(() => notificationsState.items)
+// Los mensajes de amigos van arriba (bajan como aviso del celular); el resto, abajo.
+const items = computed(() => notificationsState.items.filter(n => n.type !== 'dm'))
+const dms = computed(() => notificationsState.items.filter(n => n.type === 'dm'))
+
+// Deslizar hacia arriba (o al costado) para descartar.
+const drag = { id: null, x0: 0, y0: 0, el: null }
+function onDown(n, e) { drag.id = n.id; drag.x0 = e.clientX; drag.y0 = e.clientY; drag.el = e.currentTarget; drag.moved = false }
+function onMove(e) {
+  if (!drag.el) return
+  const dx = e.clientX - drag.x0, dy = Math.min(0, e.clientY - drag.y0)
+  if (Math.abs(dx) > 6 || dy < -6) drag.moved = true
+  drag.el.style.transform = `translate(${dx}px, ${dy}px)`
+  drag.el.style.opacity = String(Math.max(0.2, 1 - (Math.abs(dx) + Math.abs(dy)) / 220))
+}
+function onUp(n) {
+  if (!drag.el) return
+  const el = drag.el
+  const t = el.style.transform.match(/-?\d+(\.\d+)?/g) || ['0', '0']
+  const far = Math.abs(+t[0]) > 90 || +t[1] < -40
+  el.style.transform = ''; el.style.opacity = ''
+  drag.el = null
+  if (far) removeNotification(n.id)
+}
+function onDmClick(n) {
+  if (drag.moved) { drag.moved = false; return }
+  onToastClick(n)
+}
 
 const STYLES = {
   error: { ring: 'ring-red-400/30', bg: 'bg-red-500/10', text: 'text-red-300', border: 'border-red-500/20' },
@@ -28,6 +54,23 @@ function onToastClick(n) {
 </script>
 
 <template>
+  <!-- Mensajes de amigos: arriba, dorado, con "Responder" -->
+  <div class="dm-toasts" aria-live="polite">
+    <transition-group name="dmt" tag="div" class="flex flex-col gap-2">
+      <div v-for="n in dms" :key="n.id" class="dmt" role="button" tabindex="0" :aria-label="`Mensaje de ${n.title}: ${n.message}. Tocá para responder`"
+        @click="onDmClick(n)" @keydown.enter="onToastClick(n)"
+        @pointerdown="onDown(n, $event)" @pointermove="onMove" @pointerup="onUp(n)" @pointercancel="onUp(n)">
+        <UserAvatar :size="40" :avatar-url="n.avatarUrl" :initial="n.initial" :frame-key="n.frameKey" :icon-glyph="n.iconGlyph" :icon-bg="n.iconBg" :level="n.level ?? null" :streak="n.streak || 0" class="shrink-0" />
+        <div class="min-w-0 flex-1">
+          <p class="dmt-name">{{ n.title }}</p>
+          <p class="dmt-msg">{{ n.message }}</p>
+        </div>
+        <span class="dmt-cta">Responder</span>
+        <i class="dmt-timer" aria-hidden="true"></i>
+      </div>
+    </transition-group>
+  </div>
+
   <div class="fixed bottom-3 right-5 z-50 w-80 max-w-[90vw]">
     <!-- El gap va acá, directo en el tag que renderiza transition-group —
          antes estaba en un div contenedor de afuera que solo tenía UN hijo
@@ -69,6 +112,34 @@ function onToastClick(n) {
 </template>
 
 <style scoped>
+.dm-toasts {
+  position: fixed; z-index: 60; left: 10px; right: 10px; top: calc(env(safe-area-inset-top, 0px) + 8px);
+  pointer-events: none;
+}
+@media (min-width: 1024px) { .dm-toasts { left: auto; right: 112px; top: 84px; width: 360px; } }
+.dmt {
+  pointer-events: auto; position: relative; overflow: hidden; touch-action: pan-y;
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 16px; cursor: pointer;
+  background: #141a38; border: 1px solid rgba(252, 211, 77, .35); box-shadow: 0 14px 30px rgba(0, 0, 0, .5);
+  transition: transform .2s ease, opacity .2s ease, border-color .2s;
+}
+.dmt:hover { border-color: rgba(252, 211, 77, .7); }
+.dmt:focus-visible { outline: 3px solid #fcd34d; outline-offset: 2px; }
+.dmt-name { font-weight: 800; font-size: 13.5px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmt-msg { font-size: 13px; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmt-cta { flex-shrink: 0; min-height: 36px; padding: 0 10px; display: inline-flex; align-items: center; border-radius: 10px; background: rgba(252, 211, 77, .12); color: #fcd34d; font-weight: 800; font-size: 12px; }
+.dmt-timer { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: #fcd34d; transform-origin: left; animation: dmt-timer 6s linear forwards; opacity: .6; }
+@keyframes dmt-timer { to { transform: scaleX(0); } }
+.dmt-enter-active { transition: opacity .35s, transform .45s cubic-bezier(.22, 1.2, .36, 1); }
+.dmt-leave-active { transition: opacity .2s ease, transform .25s ease; }
+.dmt-enter-from, .dmt-leave-to { opacity: 0; transform: translateY(-24px) scale(.96); }
+.dmt-move { transition: transform .3s cubic-bezier(.16, 1, .3, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .dmt-timer { animation: none; }
+  .dmt-enter-active, .dmt-leave-active { transition: opacity .15s; }
+  .dmt-enter-from, .dmt-leave-to { transform: none; }
+}
+
 .toast-enter-active {
   transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
 }

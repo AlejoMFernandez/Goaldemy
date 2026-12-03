@@ -32,13 +32,13 @@ import { isAdmin } from '../services/admin'
 import { submitBugReport } from '../services/feedback'
 import {
   fetchRecentConversations, fetchConversation, sendDirectMessage,
-  subscribeConversation, markConversationRead,
+  subscribeConversation, markConversationRead, openTypingChannel,
 } from '../services/direct-messages'
 import { formatTimeOnly, formatDayLabel } from '../services/formatters'
 import { supabase } from '../services/supabase'
 import { pushErrorToast, pushSuccessToast, pushDmToast, pushInfoToast } from '../stores/notifications'
 import { normalizeSearch } from '../services/text'
-import { playNotifySound } from '../services/sounds'
+import { playSocial, setInGame, isSocialSoundOn, setSocialSoundOn } from '../services/social-sounds'
 import { setSidebarUser, sidebarState } from '../stores/sidebar'
 import { shellState } from './shell/shell-state'
 import UserAvatar from './common/UserAvatar.vue'
@@ -83,6 +83,15 @@ export default {
       messages: [],
       newMessage: { content: '' },
       chatLoading: false,
+      // Chat vivo: escribiendo…, mensajes que entran animados, respuestas rápidas
+      peerTyping: false,
+      _typing: null,
+      freshIds: {},
+      quickReplies: ['🔥', '😂', '⚽', 'GG', '¿Revancha?'],
+      sendPulse: 0,
+      // Amigos que se acaban de conectar (aro verde que late una vez)
+      justOn: {},
+      socialSound: true,
       // Moderación del chat
       modAvailable: false,
       peerBlocked: false,
@@ -154,13 +163,15 @@ export default {
         (rank[a.status] - rank[b.status]) || (b.unread - a.unread) || a.name.localeCompare(b.name))
     },
     onlineRows() { return this.sortedRows.filter(r => r.status !== 'offline') },
+    playingRows() { return this.sortedRows.filter(r => r.status === 'playing') },
+    onlyOnlineRows() { return this.sortedRows.filter(r => r.status === 'online') },
     offlineRows() { return this.sortedRows.filter(r => r.status === 'offline') },
     totalUnread() { return this.baseRows.reduce((s, r) => s + (r.unread || 0), 0) },
     onlineCount() { return this.baseRows.filter(r => r.status !== 'offline').length },
     activePresence() {
       const p = this.presence[this.activePeerId]
       if (!p) return { label: 'Desconectado', dot: 'bg-slate-500' }
-      if (p.game) return { label: 'Jugando · ' + friendlyNameForSlug(p.game), dot: 'bg-cyan-400' }
+      if (p.game) return { label: 'Jugando · ' + friendlyNameForSlug(p.game), dot: 'bg-amber-300 fd-dot-play' }
       return { label: 'En línea', dot: 'bg-emerald-400' }
     },
     // Agrupa los mensajes por día calendario para el separador estilo WhatsApp
@@ -181,6 +192,21 @@ export default {
     },
   },
   watch: {
+    // Sonidos sociales: nunca en medio de una partida.
+    '$route.path': { immediate: true, handler(p) { if (!this.embedded) setInGame(String(p || '').startsWith('/games/')) } },
+    // Amigo que se conecta: aro verde que late una vez (+ tic si la barra está abierta).
+    presence(next, prev) {
+      if (this.embedded || !prev) return
+      // La primera sincronización trae a todos los conectados: eso no es "se conectó".
+      if (!this._presenceSince || Date.now() - this._presenceSince < 4000) return
+      const friendIds = new Set((this.friends || []).map(f => f.id))
+      for (const id of Object.keys(next || {})) {
+        if (!friendIds.has(id) || prev[id]) continue
+        this.justOn = { ...this.justOn, [id]: true }
+        setTimeout(() => { const j = { ...this.justOn }; delete j[id]; this.justOn = j }, 1800)
+        if (this.mobileOpen && this.view === 'list') playSocial('friendOn')
+      }
+    },
     // Click en un toast de DM (o cualquier otro disparador externo) → abrir ese chat.
     openChatRequest(req) {
       if (this.embedded) return
@@ -213,7 +239,7 @@ export default {
       }
     },
     statusDot(status) {
-      if (status === 'playing') return 'bg-cyan-400'
+      if (status === 'playing') return 'bg-amber-300 fd-dot-play'
       if (status === 'online') return 'bg-emerald-400'
       return 'bg-slate-500'
     },
@@ -348,6 +374,31 @@ export default {
       await this.refreshModeration()
       await this.loadConversation()
       this.attachChatRealtime()
+      this.attachTyping()
+    },
+    attachTyping() {
+      this.detachTyping()
+      this.peerTyping = false
+      this._typing = openTypingChannel(this.user.id, this.activePeerId, (on) => {
+        this.peerTyping = on
+        if (on) this.$nextTick(() => this.scrollChatToBottom())
+      })
+    },
+    detachTyping() { try { this._typing?.close() } catch {} this._typing = null; this.peerTyping = false },
+    onType() { if (this.newMessage.content) this._typing?.ping() },
+    markFresh(id) {
+      this.freshIds = { ...this.freshIds, [id]: true }
+      setTimeout(() => { const f = { ...this.freshIds }; delete f[id]; this.freshIds = f }, 700)
+    },
+    sendQuick(text) {
+      if (this.peerBlocked) return
+      this.newMessage.content = text
+      playSocial('reaction', { haptic: true })
+      this.handleSubmit()
+    },
+    toggleSocialSound() {
+      this.socialSound = !this.socialSound
+      setSocialSoundOn(this.socialSound)
     },
     backToList() {
       this.view = 'list'
@@ -357,6 +408,7 @@ export default {
       this.newMessage.content = ''
       this.resetModUi()
       this.detachChatRealtime()
+      this.detachTyping()
       this.loadThreads()
     },
     // ─── Moderación ───
@@ -433,6 +485,8 @@ export default {
             if (idx !== -1) this.messages.splice(idx, 1, { ...row })
             else this.messages.push(row)
           } else {
+            this.peerTyping = false
+            this.markFresh(row.id)
             this.messages.push(row)
           }
           await this.$nextTick()
@@ -455,7 +509,11 @@ export default {
         id: `temp-${Date.now()}`, sender_id: this.user.id, recipient_id: this.activePeer.id,
         content: trimmed, created_at: new Date().toISOString(), read: false, optimistic: true, failed: false,
       }
+      this.markFresh(temp.id)
       this.messages.push(temp)
+      this.sendPulse++
+      playSocial('msgSent', { haptic: true })
+      try { this._typing?.stop() } catch {}
       await this.$nextTick()
       this.scrollChatToBottom()
       this.newMessage.content = ''
@@ -481,7 +539,9 @@ export default {
       try { this._rtChannel?.unsubscribe?.() } catch {}
       const ch = supabase.channel(`friends-dm:${this.user.id}`)
       ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${this.user.id}` }, (payload) => {
-        try { playNotifySound() } catch {}
+        const row = payload?.new
+        const viewing = row && ((this.mobileOpen && this.view === 'chat' && this.activePeerId === row.sender_id) || shellState.embeddedChatPeer === row.sender_id)
+        playSocial(viewing ? 'msgIn' : 'dmChime')
         this.loadThreads()
         this.maybeToastIncomingDm(payload?.new)
       })
@@ -513,6 +573,8 @@ export default {
     },
   },
   async mounted() {
+    this.socialSound = isSocialSoundOn()
+    this._presenceSince = Date.now()
     if (!this.embedded) {
       document.addEventListener('mousedown', this.onDocumentPointerDown)
       this.measureHeader()
@@ -534,6 +596,7 @@ export default {
     try { clearInterval(this._notifInterval) } catch {}
     if (this._debounceTimer) clearTimeout(this._debounceTimer)
     this.detachChatRealtime()
+    this.detachTyping()
   },
 }
 </script>
@@ -549,17 +612,18 @@ export default {
       <!-- Abrir lista completa -->
       <button ref="desktopToggleBtn" @click="toggleMobile" title="Ver amigos" class="relative mb-1 h-10 w-10 grid place-items-center rounded-xl text-slate-300 hover:text-white hover:bg-white/10 transition">
         <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-        <span v-if="totalUnread > 0" class="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold grid place-items-center">{{ totalUnread > 9 ? '9+' : totalUnread }}</span>
+        <span v-if="totalUnread > 0" :key="'tu' + totalUnread" class="fd-bump absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold grid place-items-center">{{ totalUnread > 9 ? '9+' : totalUnread }}</span>
       </button>
 
       <!-- Amigos: solo avatar (icono + borde) + estado -->
       <div class="flex-1 min-h-0 w-full overflow-y-auto rail-scroll flex flex-col items-center gap-2 py-1">
         <button v-for="r in sortedRows" :key="r.id" @click="openFromRail(r.id)"
           @mouseenter="onRailHover(r, $event)" @mouseleave="clearRailHover"
-          class="relative shrink-0 hover:scale-110 transition" :class="r.status==='offline' ? 'opacity-60 hover:opacity-100' : ''">
+          class="relative shrink-0 rounded-full hover:scale-110 transition" :class="[r.status==='offline' ? 'opacity-60 hover:opacity-100' : '', r.status==='playing' ? 'fd-ring-play' : '', justOn[r.id] ? 'fd-ring-on' : '']"
+          :aria-label="'Chatear con ' + r.name">
           <UserAvatar :size="42" :glow="false" v-bind="avatarPropsFor(r)" />
           <span class="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
-          <span v-if="r.unread > 0" class="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold grid place-items-center">{{ r.unread > 9 ? '9+' : r.unread }}</span>
+          <span v-if="r.unread > 0" :key="'u' + r.unread" class="fd-bump absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold grid place-items-center">{{ r.unread > 9 ? '9+' : r.unread }}</span>
         </button>
       </div>
 
@@ -585,7 +649,7 @@ export default {
     <div v-if="panelOpen" ref="dockPanel"
       :class="embedded
         ? 'fd-embedded relative w-full flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950'
-        : 'fd-dock-panel fixed z-[46] inset-0 w-full h-full lg:inset-auto lg:right-5 lg:w-[320px] lg:h-auto lg:max-h-none flex flex-col overflow-hidden border-0 lg:rounded-2xl lg:border lg:border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 lg:backdrop-blur-xl shadow-2xl'"
+        : 'fd-dock-panel fixed z-[46] inset-0 w-full h-full lg:inset-auto lg:right-[92px] lg:w-[340px] lg:h-auto lg:max-h-none flex flex-col overflow-hidden border-0 lg:rounded-2xl lg:border lg:border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 lg:backdrop-blur-xl shadow-2xl'"
       :style="{ '--fd-top': sidebarTopPx, '--fd-bottom': sidebarBottomPx }">
 
       <!-- ===== Vista LISTA ===== -->
@@ -593,6 +657,11 @@ export default {
         <div class="flex items-center gap-2 px-3.5 py-2.5 border-b border-white/10 bg-white/[0.02]">
           <span class="font-display font-bold text-white leading-tight text-sm flex-1">Amigos</span>
           <span class="text-[11px] text-slate-400 mr-0.5"><span class="text-emerald-400 font-bold">{{ onlineCount }}</span> en línea</span>
+          <button type="button" @click="toggleSocialSound" class="shrink-0 h-8 w-8 grid place-items-center rounded-lg transition hover:bg-white/10" :class="socialSound ? 'text-amber-300' : 'text-slate-500'"
+            :aria-pressed="socialSound" :aria-label="socialSound ? 'Silenciar sonidos del chat' : 'Activar sonidos del chat'" :title="socialSound ? 'Sonidos del chat: sí' : 'Sonidos del chat: no'">
+            <svg v-if="socialSound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-[18px] w-[18px]" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-[18px] w-[18px]" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+          </button>
           <button v-if="!embedded" @click="closeMobile" class="shrink-0 h-8 w-8 grid place-items-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition" title="Cerrar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5"><path d="M6 18 18 6M6 6l12 12"/></svg>
           </button>
@@ -612,25 +681,27 @@ export default {
             <p class="text-slate-500 text-xs mt-1">Conectá con jugadores desde sus perfiles</p>
           </div>
           <template v-else>
-            <div v-if="onlineRows.length" class="px-3 pt-3 pb-1 text-[10px] uppercase tracking-wider font-bold text-emerald-400/80">En línea</div>
-            <div v-for="r in onlineRows" :key="r.id" class="group w-full flex items-center gap-1.5 px-3 py-2 hover:bg-white/5 transition">
-              <button @click="openChat(r.id)" class="flex items-center gap-3 flex-1 min-w-0 text-left">
-                <div class="relative shrink-0">
-                  <UserAvatar :size="40" v-bind="avatarPropsFor(r)" />
-                  <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
-                </div>
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm font-semibold text-white truncate">{{ r.name }}</div>
-                  <div v-if="r.status === 'playing'" class="text-[11px] text-cyan-300 truncate">Jugando · {{ r.gameName }}</div>
-                  <div v-else class="text-[11px] text-emerald-400/90">En línea</div>
-                </div>
-              </button>
-              <span v-if="r.unread > 0" class="shrink-0 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center">{{ r.unread > 9 ? '9+' : r.unread }}</span>
-            </div>
+            <template v-for="grp in [{ k: 'playing', label: 'Jugando ahora', rows: playingRows, cls: 'text-amber-300' }, { k: 'online', label: 'En línea', rows: onlyOnlineRows, cls: 'text-emerald-400/90' }]" :key="grp.k">
+              <div v-if="grp.rows.length" class="px-3 pt-3 pb-1 text-[10px] uppercase tracking-wider font-bold" :class="grp.cls">{{ grp.label }}</div>
+              <div v-for="r in grp.rows" :key="r.id" class="fd-row group w-full flex items-center gap-1.5 px-3 py-2 transition" :class="r.status === 'playing' ? 'fd-row-play' : 'hover:bg-white/5'">
+                <button @click="openChat(r.id)" class="flex items-center gap-3 flex-1 min-w-0 min-h-[44px] text-left">
+                  <div class="relative shrink-0 rounded-full" :class="[r.status === 'playing' ? 'fd-ring-play' : '', justOn[r.id] ? 'fd-ring-on' : '']">
+                    <UserAvatar :size="40" v-bind="avatarPropsFor(r)" />
+                    <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="statusDot(r.status)"></span>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-sm font-semibold text-white truncate">{{ r.name }}</div>
+                    <div v-if="r.status === 'playing'" class="text-[11px] text-amber-300 truncate">{{ r.gameName }}</div>
+                    <div v-else class="text-[11px] text-emerald-400/90">En línea</div>
+                  </div>
+                </button>
+                <span v-if="r.unread > 0" :key="'lu' + r.unread" class="fd-bump shrink-0 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center">{{ r.unread > 9 ? '9+' : r.unread }}</span>
+              </div>
+            </template>
 
             <div v-if="offlineRows.length" class="px-3 pt-4 pb-1 text-[10px] uppercase tracking-wider font-bold text-slate-500">Desconectados</div>
             <div v-for="r in offlineRows" :key="r.id" class="group w-full flex items-center gap-1.5 px-3 py-2 hover:bg-white/5 transition opacity-60 hover:opacity-100">
-              <button @click="openChat(r.id)" class="flex items-center gap-3 flex-1 min-w-0 text-left">
+              <button @click="openChat(r.id)" class="flex items-center gap-3 flex-1 min-w-0 min-h-[44px] text-left">
                 <div class="relative shrink-0">
                   <UserAvatar :size="40" v-bind="avatarPropsFor(r)" />
                   <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900 bg-slate-500"></span>
@@ -713,17 +784,17 @@ export default {
               </div>
               <ol class="flex flex-col gap-2 items-start">
                 <template v-for="m in g.items" :key="m.id">
-                <li :class="['w-fit max-w-[85%] rounded-2xl px-3.5 py-2 text-slate-100 border', isOwn(m) ? 'ml-auto bg-gradient-to-br from-indigo-500/20 to-purple-500/20 border-violet-400/40' : 'bg-violet-500/10 border-violet-400/25', !isOwn(m) && modAvailable ? 'cursor-pointer' : '', selectedMsgId === m.id ? 'ring-1 ring-rose-400/60' : '']"
+                <li :class="['fd-msg w-fit max-w-[85%] px-3.5 py-2', isOwn(m) ? 'fd-msg-own ml-auto' : 'fd-msg-peer', freshIds[m.id] ? (isOwn(m) ? 'fd-msg-out' : 'fd-msg-in') : '', m.optimistic && !m.failed ? 'opacity-80' : '', !isOwn(m) && modAvailable ? 'cursor-pointer' : '', selectedMsgId === m.id ? 'ring-1 ring-rose-400/60' : '']"
                   :tabindex="!isOwn(m) && modAvailable ? 0 : undefined" :aria-expanded="!isOwn(m) && modAvailable ? selectedMsgId === m.id : undefined"
                   @click="selectMsg(m)" @keydown.enter.prevent="selectMsg(m)">
                   <div class="whitespace-pre-line break-words text-sm">{{ m.content }}</div>
-                  <div class="mt-0.5 text-[10px] text-slate-400 flex items-center gap-1" :class="isOwn(m) ? 'justify-end' : 'justify-start'">
+                  <div class="mt-0.5 text-[10px] flex items-center gap-1" :class="isOwn(m) ? 'justify-end text-amber-950/60' : 'justify-start text-slate-400'">
                     <span>{{ formatTimeOnly(m.created_at) }}</span>
                     <span v-if="isOwn(m) && m.failed" class="text-rose-400">⚠</span>
-                    <span v-else-if="isOwn(m) && m.optimistic" class="inline-flex items-center text-slate-400/70">
+                    <span v-else-if="isOwn(m) && m.optimistic" class="inline-flex items-center text-amber-950/50">
                       <svg width="13" height="13" viewBox="0 0 16 15" fill="none"><path d="M1 7.5L5 11.5L11 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </span>
-                    <span v-else-if="isOwn(m)" class="inline-flex items-center" :class="m.read ? 'text-emerald-400' : 'text-slate-400'">
+                    <span v-else-if="isOwn(m)" class="fd-ticks inline-flex items-center" :class="m.read ? 'is-read' : 'text-amber-950/55'" :title="m.read ? 'Visto' : 'Enviado'">
                       <svg width="13" height="13" viewBox="0 0 16 15" fill="none"><path d="M1 7.5L5 11.5L11 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
                       <svg width="13" height="13" viewBox="0 0 16 15" fill="none" class="-ml-[7px]"><path d="M1 7.5L5 11.5L11 3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
                     </span>
@@ -737,6 +808,11 @@ export default {
                 </template>
               </ol>
             </div>
+            <Transition name="fd-typing">
+              <div v-if="peerTyping" class="fd-msg fd-msg-peer w-fit px-4 py-3" role="status" aria-label="Está escribiendo">
+                <span class="fd-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              </div>
+            </Transition>
           </div>
         </div>
 
@@ -757,11 +833,15 @@ export default {
         <ReportSheet :open="report.open" source="dm" :user-id="activePeerId" :user-name="peerFirstName()" :message-id="report.messageId" :message-preview="report.preview"
           @close="report.open = false" @done="onReported" />
 
-        <form v-if="!peerBlocked" @submit.prevent="handleSubmit" class="p-2.5 border-t border-white/10 bg-slate-900/80">
-          <div class="flex items-center gap-2 rounded-full border border-white/15 bg-black/30 pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-violet-400/30 focus-within:border-violet-400/30 transition">
-            <input v-model="newMessage.content" type="text" placeholder="Escribí un mensaje…" class="flex-1 bg-transparent outline-none text-slate-100 placeholder-slate-500 text-sm" @keydown.enter.exact.prevent="handleSubmit" />
-            <button type="submit" class="shrink-0 h-8 w-8 grid place-items-center rounded-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white hover:brightness-110 transition active:scale-95">
-              <svg viewBox="0 0 24 24" fill="currentColor" class="h-4 w-4"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        <div v-if="!peerBlocked && !chatLoading" class="fd-quick flex gap-1.5 px-2.5 pt-2 overflow-x-auto rail-scroll" aria-label="Respuestas rápidas">
+          <button v-for="q in quickReplies" :key="q" type="button" @click="sendQuick(q)" class="fd-chip shrink-0">{{ q }}</button>
+        </div>
+        <form v-if="!peerBlocked" @submit.prevent="handleSubmit" class="p-2.5 border-t-0 bg-slate-900/80" style="padding-bottom: max(10px, env(safe-area-inset-bottom))">
+          <div class="flex items-center gap-2 rounded-2xl border border-white/15 bg-black/30 pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-amber-300/30 focus-within:border-amber-300/40 transition">
+            <input v-model="newMessage.content" type="text" placeholder="Escribí un mensaje…" aria-label="Mensaje" class="flex-1 min-w-0 bg-transparent outline-none text-slate-100 placeholder-slate-500 text-[15px]" @input="onType" @keydown.enter.exact.prevent="handleSubmit" />
+            <button type="submit" :key="'s' + sendPulse" :disabled="!newMessage.content.trim()" aria-label="Enviar"
+              class="fd-send shrink-0 h-11 w-11 grid place-items-center rounded-xl text-amber-950 transition active:scale-90 disabled:opacity-40">
+              <svg viewBox="0 0 24 24" fill="currentColor" class="h-5 w-5" aria-hidden="true"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
             </button>
           </div>
         </form>
@@ -844,5 +924,51 @@ export default {
 @media (min-width: 1024px) { .fd-embedded { height: 620px; } }
 @media (min-width: 1024px) {
   .fd-dock-panel { top: var(--fd-top, 90px); bottom: var(--fd-bottom, 80px); }
+}
+
+/* ── Presencia ── */
+.fd-dot-play { box-shadow: 0 0 0 0 rgba(252, 211, 77, .7); animation: fd-dot 1.6s ease-out infinite; }
+@keyframes fd-dot { 70% { box-shadow: 0 0 0 6px rgba(252, 211, 77, 0); } 100% { box-shadow: 0 0 0 0 rgba(252, 211, 77, 0); } }
+.fd-ring-play { box-shadow: 0 0 0 2px #fcd34d, 0 0 14px rgba(252, 211, 77, .35); }
+.fd-ring-on { animation: fd-on 1.6s ease-out; }
+@keyframes fd-on {
+  0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, .9); }
+  60% { box-shadow: 0 0 0 10px rgba(74, 222, 128, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+}
+.fd-row-play { background: rgba(252, 211, 77, .07); box-shadow: inset 3px 0 0 #fcd34d; }
+.fd-row-play:hover { background: rgba(252, 211, 77, .12); }
+
+/* Globito rojo: salta cada vez que cambia el número (se re-monta con :key) */
+.fd-bump { animation: fd-bump .5s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes fd-bump { 0% { transform: scale(.4); } 60% { transform: scale(1.3); } 100% { transform: scale(1); } }
+
+/* ── Chat ── */
+.fd-msg { border-radius: 16px; line-height: 1.35; }
+.fd-msg-peer { background: #1b2148; border: 1px solid rgba(255, 255, 255, .06); color: #eef1ff; border-bottom-left-radius: 5px; }
+.fd-msg-own { background: linear-gradient(180deg, #fde68a, #f59e0b); color: #2a1700; font-weight: 600; border-bottom-right-radius: 5px; box-shadow: 0 4px 14px rgba(245, 158, 11, .18); }
+.fd-msg-in { animation: fd-in .42s cubic-bezier(.22, 1.2, .36, 1); transform-origin: bottom left; }
+.fd-msg-out { animation: fd-out .38s cubic-bezier(.22, 1.2, .36, 1); transform-origin: bottom right; }
+@keyframes fd-in { from { opacity: 0; transform: translateY(10px) scale(.85); } }
+@keyframes fd-out { from { opacity: 0; transform: translate(14px, 12px) scale(.8); } }
+.fd-ticks.is-read { color: #15803d; animation: fd-seen .4s ease; }
+@keyframes fd-seen { 50% { transform: scale(1.35); } }
+
+.fd-dots { display: inline-flex; gap: 4px; }
+.fd-dots i { width: 7px; height: 7px; border-radius: 50%; background: #9aa3c0; animation: fd-dot-b 1.2s ease-in-out infinite; }
+.fd-dots i:nth-child(2) { animation-delay: .15s; }
+.fd-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes fd-dot-b { 0%, 60%, 100% { transform: none; opacity: .5; } 30% { transform: translateY(-4px); opacity: 1; } }
+.fd-typing-enter-active, .fd-typing-leave-active { transition: opacity .2s, transform .25s cubic-bezier(.22, 1.2, .36, 1); }
+.fd-typing-enter-from, .fd-typing-leave-to { opacity: 0; transform: translateY(8px) scale(.9); }
+
+.fd-chip { min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08); color: #eef1ff; font-size: 14px; font-weight: 800; transition: transform .15s, background .15s; }
+.fd-chip:hover { background: rgba(252, 211, 77, .14); border-color: rgba(252, 211, 77, .35); }
+.fd-chip:active { transform: scale(.9); }
+.fd-send { background: linear-gradient(180deg, #fde68a, #f59e0b); animation: fd-send .35s cubic-bezier(.34, 1.56, .64, 1); }
+@keyframes fd-send { 40% { transform: translateX(4px) rotate(-8deg) scale(.92); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-dot-play, .fd-ring-on, .fd-bump, .fd-msg-in, .fd-msg-out, .fd-ticks.is-read, .fd-dots i, .fd-send { animation: none; }
 }
 </style>

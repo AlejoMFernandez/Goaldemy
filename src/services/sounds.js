@@ -46,6 +46,14 @@ const SOUND_FILES = {
   forjaClink: '/sounds/forja-clink.mp3',     // cada estrella al incrustarse
   forjaFuse: '/sounds/forja-fuse.mp3',       // las estrellas viejas se funden en una
   forjaChime: '/sounds/forja-chime.mp3',     // campanita al estamparse el nombre
+  // Social (moodboard 10 · fila 14). Soltá el mp3 con este nombre y reemplaza al sintetizado.
+  msgIn: '/sounds/msg-in.mp3',               // mensaje nuevo con el chat abierto (pop suave)
+  msgSent: '/sounds/msg-sent.mp3',           // mensaje enviado (swoosh corto)
+  dmChime: '/sounds/dm-chime.mp3',           // mensaje nuevo con el chat cerrado (ding de dos notas)
+  friendOn: '/sounds/friend-on.mp3',         // un amigo se conecta (tic suave)
+  friendReq: '/sounds/friend-request.mp3',   // solicitud de amistad (campanita)
+  challenge: '/sounds/challenge.mp3',        // desafío / revancha (silbato corto)
+  reaction: '/sounds/reaction.mp3',          // reacción rápida (clic)
 }
 
 // Qué mp3 existen de verdad en public/sounds/ (se resuelve al compilar, sin
@@ -369,6 +377,45 @@ class SoundManager {
         // Ding suave de dos notas (mensaje nuevo / solicitud de amistad)
         makeOsc(659.25, 'sine', 0.5, 0.12)
         makeOsc(987.77, 'sine', 0.55, 0.20, 0.08)
+        break
+      case 'msgIn': {
+        // Pop de burbuja: senoidal que sube rápido + armónico corto
+        const t = ctx.currentTime
+        const o = ctx.createOscillator(), g = ctx.createGain()
+        o.type = 'sine'
+        o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(880, t + 0.07)
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(this.volume * 0.55, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.13)
+        o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + 0.16)
+        makeOsc(1760, 'sine', 0.12, 0.06, 0.03)
+        break
+      }
+      case 'msgSent':
+        noise(1800, 0.9, 0.35, 0.16)
+        makeOsc(740, 'sine', 0.18, 0.08, 0.02)
+        break
+      case 'dmChime':
+        // Ding tipo campana: fundamental + parcial inarmónico, dos notas
+        makeOsc(783.99, 'sine', 0.42, 0.35)
+        makeOsc(783.99 * 2.76, 'sine', 0.08, 0.18)
+        makeOsc(1174.66, 'sine', 0.48, 0.5, 0.11)
+        makeOsc(1174.66 * 2.76, 'sine', 0.08, 0.22, 0.11)
+        break
+      case 'friendOn':
+        makeOsc(1318.5, 'sine', 0.22, 0.09)
+        makeOsc(1975.5, 'sine', 0.14, 0.12, 0.05)
+        break
+      case 'friendReq':
+        makeOsc(1046.5, 'sine', 0.35, 0.3)
+        makeOsc(1318.5, 'sine', 0.35, 0.3, 0.09)
+        makeOsc(1568, 'sine', 0.4, 0.45, 0.18)
+        break
+      case 'challenge':
+        whistle(0.14, 0, 0.45)
+        whistle(0.22, 0.18, 0.5)
+        break
+      case 'reaction':
+        makeOsc(1500, 'triangle', 0.25, 0.04)
+        makeOsc(2200, 'sine', 0.12, 0.05, 0.02)
         break
       case 'pop':
         // "Pop" liviano de dos notas (carta común que sube en la revelación una por una)
