@@ -30,7 +30,7 @@ const KIND = {
 export default {
   name: 'Notifications',
   data() {
-    return { loading: true, error: false, items: [], profiles: {}, busy: {}, meId: null, streak: null, today: appToday() }
+    return { loading: true, error: false, items: [], profiles: {}, busy: {}, meId: null, streak: null, today: appToday(), filter: 'all', accepted: {} }
   },
   computed: {
     unreadCount() { return this.items.filter(n => n.unread).length },
@@ -39,10 +39,23 @@ export default {
       if (!s?.current || !s.lastActivity) return null
       return s.lastActivity === addDaysKey(this.today, -1) ? s.current : null
     },
+    filters() {
+      const c = (f) => this.items.filter(f).length
+      return [
+        { k: 'all', label: 'Todo', n: 0 },
+        { k: 'friends', label: 'Amigos', n: c(n => n.unread && n.kind !== 'duel') },
+        { k: 'duels', label: 'Desafíos', n: c(n => n.unread && n.kind === 'duel') },
+      ]
+    },
+    visibleItems() {
+      if (this.filter === 'friends') return this.items.filter(n => n.kind !== 'duel')
+      if (this.filter === 'duels') return this.items.filter(n => n.kind === 'duel')
+      return this.items
+    },
     groups() {
       const out = []
       let last = null
-      for (const n of this.items) {
+      for (const n of this.visibleItems) {
         const key = new Date(n.created_at).toDateString()
         if (key !== last) { out.push({ key, title: formatDayLabel(n.created_at), items: [] }); last = key }
         out[out.length - 1].items.push(n)
@@ -129,7 +142,12 @@ export default {
       tap()
       this.busy = { ...this.busy, [n.connectionId]: true }
       try {
-        if (ok) { await acceptRequest(n.connectionId); hapticSuccess() } else await blockRequest(n.connectionId)
+        if (ok) {
+          await acceptRequest(n.connectionId); hapticSuccess()
+          // La fila se pone verde con "¡Ahora son amigos!" y después se va.
+          this.accepted = { ...this.accepted, [n.key]: true }
+          await new Promise(r => setTimeout(r, 1100))
+        } else await blockRequest(n.connectionId)
         this.items = this.items.filter(x => x.key !== n.key)
       } catch {
         pushErrorToast(ok ? 'No pudimos aceptar el pedido' : 'No pudimos rechazar el pedido')
@@ -159,6 +177,12 @@ export default {
       </button>
     </header>
 
+    <div v-if="!loading && items.length" class="nt-filters" role="tablist" aria-label="Filtrar notificaciones">
+      <button v-for="f in filters" :key="f.k" type="button" role="tab" :aria-selected="filter === f.k" class="nt-filter" :class="filter === f.k ? 'is-on' : ''" @click="tap(); filter = f.k">
+        {{ f.label }}<b v-if="f.n" class="nt-filter-n">{{ f.n }}</b>
+      </button>
+    </div>
+
     <div class="flex flex-col gap-2.5 pt-3">
       <!-- Racha en peligro -->
       <section v-if="streakDanger" class="nt-streak" aria-label="Racha en peligro">
@@ -179,7 +203,7 @@ export default {
         <p class="text-sm text-slate-300">No pudimos traer tus notificaciones.</p>
         <button type="button" class="mt-3 min-h-[44px] px-5 rounded-xl border border-white/15 text-sm font-bold text-white" @click="loadAll">Reintentar</button>
       </div>
-      <div v-else-if="!items.length" class="nt-card px-6 py-10 text-center">
+      <div v-else-if="!items.length || !visibleItems.length" class="nt-card px-6 py-10 text-center">
         <p class="font-display font-bold text-white">Estás al día</p>
         <p class="text-[13px] text-slate-400 mt-1">Acá vas a ver pedidos de amistad, retos y novedades de tus amigos.</p>
       </div>
@@ -188,18 +212,21 @@ export default {
       <section v-for="g in groups" :key="g.key" :aria-label="g.title" class="flex flex-col gap-1.5">
         <h2 class="nt-day">{{ g.title }}</h2>
         <TransitionGroup tag="div" name="nt-row" class="nt-card">
-          <div v-for="n in g.items" :key="n.key" class="nt-row" :class="n.unread ? 'is-unread' : ''">
+          <div v-for="(n, i) in g.items" :key="n.key" class="nt-row" :class="[n.unread ? 'is-unread' : '', accepted[n.key] ? 'is-accepted' : '']" :style="{ '--i': i }">
             <button type="button" class="flex items-center gap-[11px] flex-1 min-w-0 min-h-[46px] text-left" @click="openItem(n)">
               <span class="nt-ic" :style="{ background: KIND(n.kind).bg }" aria-hidden="true">
                 <svg v-if="KIND(n.kind).icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path :d="KIND(n.kind).icon"/></svg>
                 <img v-else src="/iconclaro.png" alt="" width="18" height="24" />
               </span>
               <span class="flex-1 min-w-0 flex flex-col gap-0.5">
-                <span class="nt-text">{{ n.text }}</span>
+                <span class="nt-text">{{ accepted[n.key] ? `¡Ahora sos amigo de ${who(n.from_user)}!` : n.text }}</span>
                 <span class="text-[11px] font-semibold text-slate-500">{{ when(n.created_at) }}</span>
               </span>
             </button>
-            <template v-if="n.type === 'request'">
+            <span v-if="accepted[n.key]" class="nt-ok" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            </span>
+            <template v-else-if="n.type === 'request'">
               <button type="button" class="nt-cta" :disabled="busy[n.connectionId]" :aria-label="`Rechazar a ${who(n.from_user)}`" @click="answer(n, false)">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
               </button>
@@ -237,7 +264,17 @@ export default {
 .nt-card { border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); overflow: hidden; }
 .nt-row { min-height: 64px; box-sizing: border-box; padding: 9px 10px 9px 12px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid rgba(255,255,255,0.06); transition: background-color .2s ease; }
 .nt-row:last-child { border-bottom: 0; }
-.nt-row.is-unread { background: rgba(96,165,250,0.08); }
+.nt-row.is-unread { background: rgba(252,211,77,0.06); }
+.nt-row { animation: nt-in .4s cubic-bezier(.22,1.2,.36,1) both; animation-delay: calc(var(--i, 0) * 45ms); }
+@keyframes nt-in { from { opacity: 0; transform: translateY(8px); } }
+.nt-row.is-accepted { background: rgba(22,163,74,0.18); }
+.nt-row.is-accepted .nt-text { color: #bbf7d0; }
+.nt-ok { width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: #16a34a; color: #fff; animation: nt-pop .4s cubic-bezier(.34,1.56,.64,1); }
+@keyframes nt-pop { from { transform: scale(0); } }
+.nt-filters { display: flex; gap: 6px; padding: 10px 0 0; overflow-x: auto; scrollbar-width: none; }
+.nt-filter { flex-shrink: 0; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,0.06); color: #cbd5e1; font-weight: 700; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; transition: background .2s, color .2s; }
+.nt-filter.is-on { background: #fcd34d; color: #2a1700; font-weight: 800; }
+.nt-filter-n { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 10.5px; display: grid; place-items: center; }
 .nt-ic { width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.3); display: grid; place-items: center; color: #fff; }
 .nt-text { font-size: 13.5px; line-height: 1.3; font-weight: 500; color: #cbd5e1; }
 .is-unread .nt-text { font-weight: 700; color: #f1f5f9; }
@@ -248,11 +285,11 @@ export default {
 .nt-cta.is-gold { background: linear-gradient(180deg, #fcd34d, #f59e0b); border-color: #b45309; color: #1c1206; }
 .nt-cta:disabled { opacity: .5; }
 .nt-dot { width: 9px; height: 9px; flex-shrink: 0; border-radius: 50%; background: transparent; }
-.nt-dot.is-on { background: #60a5fa; }
+.nt-dot.is-on { background: #fcd34d; box-shadow: 0 0 0 3px rgba(252,211,77,0.18); }
 .nt-row-leave-active { transition: opacity .2s ease, transform .2s ease; }
 .nt-row-leave-to { opacity: 0; transform: translateX(24px); }
 @media (prefers-reduced-motion: reduce) {
-  .nt-flame { animation: none; }
+  .nt-flame, .nt-row, .nt-ok { animation: none; }
   .nt-row { transition: none; }
   .nt-row-leave-active { transition: opacity .1s ease; }
   .nt-row-leave-to { transform: none; }

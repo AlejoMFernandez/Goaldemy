@@ -15,7 +15,7 @@ import FulvoLogo from './FulvoLogo.vue';
 import UserAvatar from './common/UserAvatar.vue';
 import GlobalSearchResults from './GlobalSearchResults.vue';
 import { getUnclaimedCount } from '../stores/notifications';
-import { playNotifySound } from '../services/sounds';
+import { playSocial } from '../services/social-sounds';
 import { shellState } from './shell/shell-state';
 
 export default {
@@ -202,7 +202,9 @@ export default {
             if (this._notifChannel) { try { this._notifChannel.unsubscribe() } catch {} this._notifChannel = null }
             if (this._connChannel) { try { this._connChannel.unsubscribe() } catch {} this._connChannel = null }
             const ch = supabase.channel(`notifications:${this.user.id}`)
-            ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `to_user=eq.${this.user.id}` }, () => {
+            ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `to_user=eq.${this.user.id}` }, (payload) => {
+                // Desafío → silbato corto; lo demás suena desde el watcher del contador.
+                if (payload?.new?.type === 'duel_challenge') playSocial('challenge')
                 this.loadNotifCount()
                 if (this.notifOpen) this.loadNotifMenu()
             })
@@ -217,7 +219,6 @@ export default {
             const cch = supabase.channel(`connections:${this.user.id}`)
             // New incoming pending request
             cch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'connections', filter: `user_b=eq.${this.user.id}` }, () => {
-                try { playNotifySound() } catch {}
                 this.loadNotifCount(); if (this.notifOpen) this.loadNotifMenu()
             })
             // Status changes (pending -> accepted/blocked) should also refresh
@@ -369,7 +370,11 @@ export default {
                     // realtime, admin) → una sola fuente, sin canales duplicados.
                     this.$watch(() => this.user, (u) => { shellState.user = u ? { ...u } : { id: null } }, { immediate: true, deep: true })
                     this.$watch(() => this.equipped, (e) => { shellState.equipped = { ...e } }, { immediate: true, deep: true })
-                    this.$watch(() => this.notifCount, (n) => { shellState.notifCount = n || 0 }, { immediate: true })
+                    this.$watch(() => this.notifCount, (n, prev) => {
+                        shellState.notifCount = n || 0
+                        // Llegó algo nuevo: campanita (no en partida) + la campana se mueve.
+                        if (prev != null && n > prev) { playSocial('friendReq'); shellState.notifPing = (shellState.notifPing || 0) + 1 }
+                    }, { immediate: true })
                     this.$watch(() => this.isAdminUser, (v) => { shellState.isAdmin = !!v }, { immediate: true })
                     // Close menus on outside click
                     this._onDocClick = (e) => {

@@ -23,6 +23,7 @@ export const shellState = reactive({
   user: { id: null, email: null, avatar_url: null, display_name: null },
   equipped: { frameKey: 'none', iconGlyph: '', iconBg: 'emerald', framePremium: false },
   notifCount: 0,
+  notifPing: 0, // sube cada vez que llega una notificación nueva (la campana se mueve)
   isAdmin: false,
   // Stats propias del shell
   stats: { loaded: false, loading: false, error: false, level: 1, levelPct: 0, xpTotal: 0, streak: 0, fichas: 0, balones: 0 },

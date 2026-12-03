@@ -184,3 +184,42 @@ export async function fetchUnreadCountFrom(peerId) {
     .eq('read', false)
   return { data: data?.length || 0, error }
 }
+
+/**
+ * "Escribiendo…" en vivo, sin tocar la base: canal broadcast de Supabase
+ * compartido por los dos de la charla (ids ordenados → mismo nombre de canal).
+ *
+ *   const t = openTypingChannel(myId, peerId, (isTyping) => { … })
+ *   t.ping()   // llamalo en cada tecla (tiene su propio antirrebote)
+ *   t.stop()   // al enviar
+ *   t.close()  // al salir del chat
+ */
+export function openTypingChannel(myId, peerId, onPeerTyping) {
+  if (!myId || !peerId) return { ping() {}, stop() {}, close() {} }
+  const name = 'typing:' + [myId, peerId].sort().join(':')
+  const ch = supabase.channel(name, { config: { broadcast: { self: false } } })
+  let hideTimer = null
+  let lastSent = 0
+  ch.on('broadcast', { event: 'typing' }, ({ payload }) => {
+    if (!payload || payload.from !== peerId) return
+    clearTimeout(hideTimer)
+    if (payload.on) {
+      onPeerTyping(true)
+      hideTimer = setTimeout(() => onPeerTyping(false), 4000)
+    } else {
+      onPeerTyping(false)
+    }
+  })
+  ch.subscribe()
+  const send = (on) => { try { ch.send({ type: 'broadcast', event: 'typing', payload: { from: myId, on } }) } catch {} }
+  return {
+    ping() {
+      const now = Date.now()
+      if (now - lastSent < 2000) return
+      lastSent = now
+      send(true)
+    },
+    stop() { lastSent = 0; send(false) },
+    close() { clearTimeout(hideTimer); try { ch.unsubscribe() } catch {} },
+  }
+}
