@@ -218,6 +218,8 @@ onBeforeUnmount(() => {
   scrollbar-width: none; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch;
 }
 .cg.settled .cg-track { overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; }
+/* La carta vecina asoma con un fundido, no cortada en seco contra el borde */
+.cg.settled .cg-track { -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
 .cg-track::-webkit-scrollbar { display: none; }
 .cg-slide { flex: none; width: var(--sw); scroll-snap-align: center; scroll-snap-stop: always; display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 4px; }
 .cg-cardbox { display: grid; place-items: center; width: var(--cw); transition: transform .3s cubic-bezier(.2, .9, .3, 1), opacity .3s; }

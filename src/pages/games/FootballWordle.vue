@@ -276,6 +276,13 @@ export default {
       if (this.xpEarned > 0) {
         await awardXpBatch({ gameCode: 'football-wordle', totalXp: this.xpEarned, corrects: this.won ? 1 : 0, sessionId: this.sessionId }).catch(() => {})
       }
+      // Cerrar la partida ANTES de leer el nivel: la XP se cobra recién al cerrarla
+      // (claim_session_xp). Antes se leía el nivel viejo y la barra del resumen no sumaba.
+      try {
+        await completeChallengeSession(this.sessionId, this.score, this.xpEarned, {
+          result, won: this.won, targetId: this.target?.id, guessCount: this.guesses.length,
+        })
+      } catch {}
       try {
         const snap = await captureLevelSnapshot()
         this.levelAfter = snap.level

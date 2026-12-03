@@ -95,7 +95,17 @@ const prizes = computed(() => {
 // Kit del rango con el copy acordado ("Ícono de rango Ícono"), desde prize-card.
 const rankCards = computed(() => tierChanged.value ? tierPrizes(newTier.value) : [])
 // Cartas = solo recompensas reales (cosméticos, rango, juegos). XP y ayudas van como fichas.
-const cardPrizes = computed(() => prizes.value.filter(p => p.kind !== 'xp' && p.kind !== 'powerup'))
+// Sin repetidos: subiendo varios niveles de una, el título del rango y el del nivel pueden ser el mismo.
+const cardPrizes = computed(() => {
+  const seen = new Set()
+  return prizes.value.filter(p => {
+    if (p.kind === 'xp' || p.kind === 'powerup') return false
+    const k = `${p.kind}:${p.code || p.id || p.name}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+})
 const xpTotal = computed(() => prizes.value.filter(p => p.kind === 'xp').reduce((a, p) => a + (Number(p.amount) || 0), 0))
 const helpPrizes = computed(() => prizes.value.filter(p => p.kind === 'powerup'))
 const hasUnlocks = computed(() => cardPrizes.value.length > 0 || xpTotal.value > 0 || helpPrizes.value.length > 0)
@@ -437,14 +447,14 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 
             <!-- Cada cosmético como se va a ver en tu perfil: banners a lo ancho, bordes con tu
                  ícono adentro, íconos con tu borde, títulos debajo de tu nombre. El más raro primero. -->
-            <div v-if="sortedCards.length" class="lv5-grid">
+            <div v-if="sortedCards.length" class="lv5-grid" :class="{ many: sortedCards.length > 4 }">
               <div v-for="(p, i) in sortedCards" :key="'pv' + i" class="pv" :class="['k-' + p.kind, { hero: i === 0 }]"
                 :style="{ animationDelay: (0.15 + i * 0.12) + 's', '--rc': theme(p).c, '--rg': theme(p).ring }">
                 <span v-if="i === 0" class="spin" :style="{ background: theme(p).spin }" aria-hidden="true"></span>
                 <div class="in" :style="{ background: `radial-gradient(80% 55% at 50% 30%, ${theme(p).soft}, transparent 70%), ${theme(p).bg}` }">
                   <span class="new">NUEVO</span>
                   <div class="stage">
-                    <CosmeticPreview :prize="p" :avatar="i === 0 ? (vh < 760 ? 84 : 100) : (vh < 760 ? 60 : 68)" />
+                    <CosmeticPreview :prize="p" :avatar="i === 0 ? (vh < 760 ? 84 : 100) : (sortedCards.length > 4 || vh < 760 ? 52 : 68)" />
                   </div>
                   <span class="meta">
                     <span class="k">{{ typeLabel(p) }}</span>
@@ -669,6 +679,14 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 .lv5-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .pv { position: relative; border-radius: 16px; padding: 2px; overflow: hidden; animation: lv4-in .45s cubic-bezier(.2, .9, .3, 1.15) both; min-width: 0; box-shadow: 0 0 14px var(--rg), 0 8px 18px rgba(0, 0, 0, .45); background: var(--rc); }
 .pv.hero, .pv.k-banner { grid-column: span 2; }
+/* Muchos premios de una (subir varios niveles): cartas más chicas y, si hay ancho, 3 por fila */
+.lv5-grid.many .pv:not(.hero) .in { gap: 5px; padding: 22px 6px 8px; }
+.lv5-grid.many .pv:not(.hero) .nm { font-size: 15px; }
+.lv5-grid.many .pv:not(.hero) .stage { min-height: 52px; }
+@media (min-width: 560px) {
+  .lv5-grid.many { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lv5-grid.many .pv.hero, .lv5-grid.many .pv.k-banner { grid-column: span 3; }
+}
 .pv.hero { box-shadow: 0 0 26px var(--rg), 0 12px 28px rgba(0, 0, 0, .5); animation: lv4-hero .7s cubic-bezier(.2, .9, .3, 1.2) .15s both; }
 .pv .spin { position: absolute; left: 50%; top: 50%; width: 560px; height: 560px; margin: -280px 0 0 -280px; display: block; animation: lv4-rays 6s linear infinite; }
 .pv .in { position: relative; height: 100%; box-sizing: border-box; border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 10px 12px; }
