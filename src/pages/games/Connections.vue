@@ -364,7 +364,7 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="w-full max-w-xl mx-auto self-start mt-3">
+    <div class="w-full max-w-xl lg:max-w-4xl mx-auto self-start mt-3">
 
       <div v-if="loading" class="text-center text-slate-300 py-12">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-300"></div>
@@ -391,19 +391,19 @@ export default {
         </TransitionGroup>
 
         <!-- 4x4 grid -->
-        <div v-if="remainingPlayers.length" class="grid grid-cols-4 gap-1.5">
+        <div v-if="remainingPlayers.length" class="cx-board grid grid-cols-4 gap-1.5 lg:gap-2.5">
           <button v-for="p in remainingPlayers" :key="p.id" :ref="el => setTileRef(p.id, el)"
                   :class="[
-                    'cx-tile group relative aspect-square rounded-xl overflow-hidden border-2 transition-all duration-150',
+                    'cx-tile group relative rounded-xl overflow-hidden border-2 transition-all duration-150',
                     isSelected(p) ? 'cx-tile-sel' : 'border-white/10 hover:border-white/25',
-                    (gameOver || busy) ? 'pointer-events-none opacity-60' : 'cursor-pointer active:scale-95'
+                    gameOver ? 'pointer-events-none opacity-60' : busy ? 'pointer-events-none' : 'cursor-pointer active:scale-95'
                   ]"
                   @click="toggleSelect(p)">
             <img :src="p.image" :alt="p.name"
                  class="w-full h-full object-cover object-top"
                  @error="e => e.target.src = ''" />
             <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-1.5 pt-5 pb-1 pointer-events-none">
-              <span class="text-white text-[10px] font-semibold leading-tight truncate block text-center">{{ surname(p.name) }}</span>
+              <span class="cx-nm text-white text-[10px] font-semibold leading-tight truncate block text-center">{{ surname(p.name) }}</span>
             </div>
             <div v-if="isSelected(p)"
                  class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-amber-300 flex items-center justify-center">
@@ -504,7 +504,13 @@ export default {
   80% { transform: translateX(4px); }
 }
 
-.cx-tile { background: radial-gradient(75% 65% at 50% 30%, #2a3470, #0c1230); }
+.cx-tile { background: radial-gradient(75% 65% at 50% 30%, #2a3470, #0c1230); aspect-ratio: 1; }
+/* Compu: fichas apaisadas que entran en el alto de la pantalla (14" incluida) */
+@media (min-width: 1024px) {
+  .cx-tile { aspect-ratio: auto; height: clamp(84px, calc((100vh - 330px) / 4), 150px); }
+  .cx-nm { font-size: 13px; }
+  .cx-band { min-height: 64px; }
+}
 .cx-tile { transition: transform 200ms cubic-bezier(.34,1.56,.64,1), box-shadow 200ms, border-color 150ms; }
 .cx-tile-sel { border-color: var(--play-400, #fcd34d); transform: translateY(-4px) scale(1.04); box-shadow: 0 0 0 3px var(--play-400, #fcd34d), 0 10px 20px rgba(0,0,0,.5); z-index: 10; }
 

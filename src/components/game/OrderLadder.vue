@@ -40,15 +40,15 @@ const props = defineProps({
 const emit = defineEmits(['update:order', 'done'])
 
 // Celular angosto: la línea de tiempo va vertical (Moodboard 10); en pantallas anchas, horizontal.
-const narrow = ref(typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(max-width: 639px)').matches : false)
-let mq = null
-const onMq = (e) => { narrow.value = e.matches }
-if (typeof window !== 'undefined' && window.matchMedia) {
-  mq = window.matchMedia('(max-width: 639px)')
-  mq.addEventListener?.('change', onMq)
-}
-onBeforeUnmount(() => mq?.removeEventListener?.('change', onMq))
-const horizontal = computed(() => props.variant === 'team' || (props.variant === 'timeline' && !narrow.value))
+// En la compu (≥1024) la escalera de Valor también va horizontal, como el lienzo.
+const mm = (q) => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(q) : null)
+const mqN = mm('(max-width: 639px)'), mqW = mm('(min-width: 1024px)')
+const narrow = ref(!!mqN?.matches)
+const wide = ref(!!mqW?.matches)
+const onN = (e) => { narrow.value = e.matches }, onW = (e) => { wide.value = e.matches }
+mqN?.addEventListener?.('change', onN); mqW?.addEventListener?.('change', onW)
+onBeforeUnmount(() => { mqN?.removeEventListener?.('change', onN); mqW?.removeEventListener?.('change', onW) })
+const horizontal = computed(() => props.variant === 'team' || (props.variant === 'timeline' && !narrow.value) || (props.variant === 'stairs' && wide.value))
 const vline = computed(() => props.variant === 'timeline' && !horizontal.value)
 
 // Entrada en cascada SÓLO al aparecer el tablero: al reordenar, Vue mueve los nodos en
@@ -447,6 +447,16 @@ const spread = computed(() => vMax.value - vMin.value)
 .v-stairs .olad-card.is-bad, .olad.vline .olad-card.is-bad { border-color: #ef4444; background: linear-gradient(90deg, rgba(239, 68, 68, .14), #111735); }
 @media (max-width: 420px) { .v-stairs .olad-card, .olad.vline .olad-card { min-height: 60px; gap: 8px; } .v-stairs .olad-card .ph, .olad.vline .olad-card .ph { width: 44px; height: 44px; } .v-stairs .olad-card .nm, .olad.vline .olad-card .nm { font-size: 15px; } }
 
+/* ── ESCALERA horizontal (compu): el más caro a la izquierda sobre el escalón más alto ── */
+.v-stairs.horiz .olad-list { display: flex; flex-direction: row; align-items: flex-end; gap: 14px; }
+.v-stairs.horiz .olad-card { flex: 1 1 0; min-width: 0; margin-left: 0; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 12px 0; min-height: 0; border-radius: 16px; overflow: hidden; }
+.v-stairs.horiz .olad-card .ph { width: 100%; height: clamp(90px, calc(100vh - 560px), 150px); aspect-ratio: auto; border-radius: 12px; object-position: top; }
+.v-stairs.horiz .olad-card .who { gap: 4px; }
+.v-stairs.horiz .olad-card .nm { font-size: 17px; }
+.v-stairs.horiz .olad-card .grip { display: none; }
+.v-stairs.horiz .olad-card .val { align-self: stretch; text-align: center; font-size: 22px; }
+.v-stairs.horiz .olad-card .rk { order: 10; width: auto; margin: 4px -12px 0; height: calc(132px - var(--step, 0) * 18px); border-radius: 0; font-size: 40px; line-height: 1; background: linear-gradient(180deg, rgba(252, 211, 77, .2), rgba(252, 211, 77, .04)); border-top: 2px solid rgba(252, 211, 77, .5); }
+
 /* ── LÍNEA DE TIEMPO vertical (celular) ── */
 .olad.vline .olad-board { padding-left: 40px; }
 .olad.vline .olad-board::before { content: ""; position: absolute; left: 14px; top: 6px; bottom: 6px; width: 4px; border-radius: 2px; background: linear-gradient(180deg, #fcd34d, #a78bfa); }
@@ -505,8 +515,9 @@ const spread = computed(() => vMax.value - vMin.value)
 @media (min-width: 1024px) {
   .v-team .olad-board { padding-left: 34px; padding-right: 14px; }
   .v-team .olad-ruler { left: 12px; width: 14px; }
-  .v-team .olad-list { gap: 18px; min-height: calc(330px + 80px); }
-  .v-team .fig { width: min(100%, 110px); height: calc(330px * var(--h)); }
+  .v-team { --figmax: clamp(180px, calc(100vh - 430px), 330px); }
+  .v-team .olad-list { gap: 18px; min-height: calc(var(--figmax) + 80px); }
+  .v-team .fig { width: min(100%, 110px); height: calc(var(--figmax) * var(--h)); }
   .v-team .olad-card { padding: 10px 6px 12px; }
   .v-team .nm { font-family: var(--font-title, inherit); font-weight: 700; font-size: 15px; }
   .v-team .val { font-size: 24px; }

@@ -350,7 +350,7 @@ export default {
 .wi-stage { position: relative; height: 300px; border-radius: 22px; overflow: hidden; background: radial-gradient(70% 60% at 50% 35%, #2a3470, #0c1230); border: 1.5px solid rgba(255, 255, 255, .1); box-shadow: 0 16px 36px rgba(0, 0, 0, .45); transition: border-color .4s, box-shadow .4s; }
 .wi-stage.lit { border-color: rgba(74, 222, 128, .6); box-shadow: 0 0 50px rgba(74, 222, 128, .2); }
 .wi-stage.lost { border-color: rgba(248, 113, 113, .5); box-shadow: none; }
-@media (min-width: 1024px) { .wi-stage { height: 520px; border-radius: 26px; } }
+@media (min-width: 1024px) { .wi-stage { height: clamp(320px, calc(100vh - 175px), 560px); border-radius: 26px; } }
 .wi-sil { position: absolute; left: 50%; top: 54px; bottom: 0; width: min(62%, 300px); transform: translateX(-50%); transition: bottom .45s cubic-bezier(.16, 1, .3, 1); }
 .wi-stage.answered .wi-sil { bottom: 58px; }
 .wi-stage.answered .wi-pos { opacity: 0; }

@@ -479,6 +479,10 @@ export default {
 @media (min-width: 640px) {
   .grid-table { grid-template-columns: 92px repeat(3, minmax(0, 1fr)); gap: 8px; }
 }
+/* Compu: la grilla entra en el alto de la pantalla (antes en una 14" había que scrollear) */
+@media (min-width: 1024px) {
+  .grid-table { width: min(100%, 640px, calc(100vh - 175px)); }
+}
 .grid-col-header, .grid-row-header {
   display: flex;
   flex-direction: column;

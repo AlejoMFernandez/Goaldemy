@@ -424,7 +424,7 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="w-full max-w-xl mx-auto self-start mt-3">
+    <div class="w-full max-w-xl lg:max-w-4xl mx-auto self-start mt-3">
 
       <div v-if="loading" class="text-center text-slate-300 py-12">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-300"></div>
@@ -633,11 +633,12 @@ export default {
   .hl-divider { display: none; }
 }
 @media (min-width: 768px) {
-  .hl-vs { min-height: 380px; border-radius: 24px; }
-  .hl-photo { width: 132px; height: 160px; border-radius: 18px; }
-  .hl-vs { min-height: 340px; }
+  .hl-vs { min-height: 0; height: clamp(250px, calc(100vh - 380px), 400px); border-radius: 24px; }
+  .hl-photo { width: clamp(96px, calc((100vh - 380px) * .42), 150px); height: auto; aspect-ratio: 5 / 6; border-radius: 18px; }
+  .hl-catbox { font-size: 34px; }
+
   .hl-name { font-size: 24px; }
-  .hl-val { font-size: 4.2rem; }
+  .hl-val { font-size: clamp(2.6rem, calc((100vh - 380px) * .16), 4.2rem); }
 }
 @media (prefers-reduced-motion: reduce) { .hl-catbox.flip { animation: none; } }
 </style>

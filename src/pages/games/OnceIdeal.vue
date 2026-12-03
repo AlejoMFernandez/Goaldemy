@@ -550,9 +550,11 @@ export default {
 
 <style scoped>
 .oi-pitch {
+  max-height: calc(100vh - 250px); margin-inline: auto;
   position: relative;
   width: 100%;
   aspect-ratio: 3/4;
+  max-width: 100%;
   border-radius: 1rem;
   overflow: hidden;
   box-shadow: 0 10px 30px rgba(0,0,0,0.4);

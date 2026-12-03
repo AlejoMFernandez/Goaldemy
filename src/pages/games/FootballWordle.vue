@@ -194,9 +194,10 @@ export default {
       this.target = t
     },
     cellColor(result) {
-      if (result === 'green') return 'bg-emerald-500/80 text-white'
-      if (result === 'yellow') return 'bg-yellow-500/80 text-white'
-      return 'bg-slate-600/80 text-slate-300'
+      // Moodboard 10: verde = igual, dorado = cerca, oscuro = no
+      if (result === 'green') return 'is-g'
+      if (result === 'yellow') return 'is-y'
+      return 'is-n'
     },
     submitPlayer(player) {
       if (this.gameOver || !player) return
@@ -330,7 +331,7 @@ export default {
       @start="startChallenge"
     />
 
-    <div class="w-full max-w-2xl mx-auto self-start mt-3">
+    <div class="w-full max-w-2xl lg:max-w-6xl mx-auto self-start mt-3">
       <div v-if="loading" class="text-center text-slate-300 py-12">
         <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-amber-300"></div>
         <p class="mt-3">Cargando...</p>
@@ -347,30 +348,30 @@ export default {
             </div>
             <span v-if="winStamp" class="wd-stamp" aria-hidden="true">¡ES ÉL!</span>
             <p v-if="ended" class="text-center" :class="won ? 'text-emerald-400' : 'text-white'">
-              <span class="font-display font-bold text-base leading-tight block">{{ target.name }}</span>
+              <span class="wd-name">{{ target.name }}</span>
               <span v-if="!won" class="text-red-400/80 text-xs">No lo adivinaste</span>
             </p>
-            <p v-else-if="!gameOver" class="text-slate-300 text-xs font-medium text-center">¿Quién es el crack?</p>
+            <p v-else-if="!gameOver" class="wd-q">La ficha del misterioso</p>
 
             <div class="wd-icons">
               <div class="wd-icon" :class="(revealed.team || ended) ? 'on' : ''">
                 <img v-if="(revealed.team || ended) && target.teamLogo" :src="target.teamLogo" alt="" @error="e=>e.target.style.display='none'" />
-                <span v-else class="wd-icon-lock">🔒</span>
+                <svg v-else class="wd-icon-lock" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
                 <span class="wd-icon-lbl">{{ (revealed.team || ended) ? target.teamName : 'Equipo' }}</span>
               </div>
               <div class="wd-icon" :class="(revealed.league || ended) ? 'on' : ''">
                 <img v-if="(revealed.league || ended) && targetLeagueLogo" :src="targetLeagueLogo" alt="" />
-                <span v-else class="wd-icon-lock">🔒</span>
+                <svg v-else class="wd-icon-lock" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
                 <span class="wd-icon-lbl">Liga</span>
               </div>
               <div class="wd-icon" :class="(revealed.country || ended) ? 'on' : ''">
                 <img v-if="(revealed.country || ended) && playerFlagUrl(target)" :src="playerFlagUrl(target)" class="!rounded-sm" />
-                <span v-else class="wd-icon-lock">🔒</span>
+                <svg v-else class="wd-icon-lock" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
                 <span class="wd-icon-lbl">{{ (revealed.country || ended) ? countryNameEs(target.cname) : 'País' }}</span>
               </div>
               <div class="wd-icon" :class="(revealed.position || ended) ? 'on' : ''">
                 <span v-if="(revealed.position || ended)" class="wd-icon-pos">{{ targetPosLabel }}</span>
-                <span v-else class="wd-icon-lock">🔒</span>
+                <svg v-else class="wd-icon-lock" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
                 <span class="wd-icon-lbl">Posición</span>
               </div>
             </div>
@@ -382,6 +383,10 @@ export default {
               <PlayerSearch ref="search" placeholder="Escribí el nombre del jugador…" @pick="submitPlayer" />
             </div>
 
+            <div v-if="guesses.length === 0 && !gameOver" class="wd-ghost" aria-hidden="true">
+              <p>Escribí cualquier jugador: cada ficha te dice si estás cerca del misterioso.</p>
+              <div v-for="k in 3" :key="k" class="wd-row"><span v-for="c in 8" :key="c" class="g"></span></div>
+            </div>
             <div v-if="guesses.length > 0" class="wd-table">
               <div class="wd-row wd-row-head">
                 <div></div>
@@ -416,6 +421,9 @@ export default {
                 </div>
               </TransitionGroup>
             </div>
+            <div v-if="guesses.length > 0" class="wd-legend" aria-hidden="true">
+              <span><i class="is-g"></i>Igual</span><span><i class="is-y"></i>Cerca (▲ más · ▼ menos)</span><span><i class="is-n"></i>No</span>
+            </div>
           </div>
         </div>
 
@@ -445,58 +453,69 @@ export default {
 </template>
 
 <style scoped>
+/* ── Moodboard 10 · Adiviná el crack ── */
 .wd-layout { display: flex; flex-direction: column; gap: 12px; width: 100%; min-width: 0; }
-@media (min-width: 640px) {
-  .wd-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); align-items: start; }
-}
+@media (min-width: 640px) { .wd-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); align-items: start; } }
+@media (min-width: 1024px) { .wd-layout { grid-template-columns: 340px minmax(0, 1fr); gap: 28px; } }
 
-.wd-ficha {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 10px;
-  border-radius: 1rem;
-  border: 1px solid rgba(255,255,255,0.1);
-  background: linear-gradient(180deg, rgba(30,41,59,0.7), rgba(15,23,42,0.85));
-}
+.wd-ficha { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 14px 12px; border-radius: 20px;
+  border: 1px solid rgba(252, 211, 77, .25); background: linear-gradient(180deg, #1a2250, #0d1330); }
+.wd-q { font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #fcd34d; text-align: center; }
+.wd-name { display: block; font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 22px; line-height: 1; text-transform: uppercase; }
 .wd-shirt {
-  --shirt-color: hsl(220 14% 30%);
-  --shirt-secondary: hsl(220 14% 45%);
-  position: relative;
-  box-sizing: border-box;
-  width: 76px;
-  height: 74px;
-  background: var(--shirt-color);
-  border: 3px solid var(--shirt-secondary);
+  --shirt-color: #1e3a8a; --shirt-secondary: #fcd34d;
+  position: relative; box-sizing: border-box; width: 84px; height: 82px;
+  background: var(--shirt-color); border: 3px solid var(--shirt-secondary);
   clip-path: polygon(30% 0%, 70% 0%, 100% 18%, 84% 30%, 78% 24%, 78% 100%, 22% 100%, 22% 24%, 16% 30%, 0% 18%);
-  transition: background-color 0.5s ease, border-color 0.5s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 6px 16px rgba(0,0,0,0.35);
+  transition: background-color .5s ease, border-color .5s ease; display: flex; align-items: center; justify-content: center;
+  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, .45));
 }
-.wd-shirt-num { font-family: var(--font-display, inherit); font-weight: 800; font-size: 22px; color: #fff; margin-top: 10px; text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
-.wd-icons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; margin-top: 2px; }
-.wd-icon {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  min-height: 48px; padding: 5px 2px; border-radius: 0.6rem;
-  border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03);
-  opacity: 0.55; transition: opacity 0.3s ease, border-color 0.3s ease, background-color 0.3s ease;
+.wd-shirt-num { font-family: var(--font-bug); font-weight: 800; font-size: 28px; color: #fff; margin-top: 12px; text-shadow: 0 2px 4px rgba(0, 0, 0, .5); }
+.wd-icons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; width: 100%; }
+.wd-icon { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; padding: 6px 3px; border-radius: 12px;
+  border: 1.5px dashed rgba(255, 255, 255, .15); background: rgba(255, 255, 255, .03); transition: border-color .3s, background-color .3s; }
+.wd-icon.on { border: 1.5px solid rgba(74, 222, 128, .6); background: rgba(74, 222, 128, .14); animation: wdIconPop .45s ease; }
+.wd-icon img { width: 26px; height: 26px; object-fit: contain; }
+.wd-icon-lock { color: #5b6388; }
+.wd-icon-pos { font-family: var(--font-bug); font-weight: 800; font-size: 18px; color: #fff; }
+.wd-icon-lbl { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #8b93b8; text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wd-icon.on .wd-icon-lbl { color: #bbf7d0; }
+@media (min-width: 1024px) {
+  .wd-ficha { padding: 22px; gap: 14px; position: sticky; top: 12px; }
+  .wd-shirt { width: 150px; height: 146px; border-width: 4px; }
+  .wd-shirt-num { font-size: 52px; margin-top: 22px; }
+  .wd-icons { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .wd-icon { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 64px; padding: 8px 12px; }
+  .wd-icon img { width: 36px; height: 36px; }
+  .wd-icon-lbl { font-size: 12px; text-align: left; white-space: normal; }
+  .wd-name { font-size: 30px; }
 }
-.wd-icon.on { opacity: 1; border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.12); animation: wdIconPop 0.4s ease; }
-.wd-icon img { width: 20px; height: 20px; object-fit: contain; }
-.wd-icon-lock { font-size: 12px; filter: grayscale(1); opacity: 0.6; }
-.wd-icon-pos { font-family: var(--font-display, inherit); font-weight: 700; font-size: 13px; color: #fff; }
-.wd-icon-lbl { font-size: 8px; text-transform: uppercase; letter-spacing: 0.03em; color: rgb(148,163,184); text-align: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wd-icon.on .wd-icon-lbl { color: rgb(209,250,229); }
-/* Acierto: sello sobre la ficha + borde verde */
-.wd-ficha { position: relative; }
-.wd-ficha.win { box-shadow: 0 0 0 2px rgba(74, 222, 128, .7), 0 0 26px rgba(74, 222, 128, .35); border-radius: 16px; }
-.wd-stamp { position: absolute; top: 6px; right: 6px; z-index: 2; padding: 3px 10px; border-radius: 8px; border: 2px solid #4ade80; color: #4ade80; background: rgba(5, 46, 22, .85); font-weight: 900; font-size: 15px; letter-spacing: .06em; transform: rotate(8deg); animation: wdStamp .45s cubic-bezier(.34, 1.56, .64, 1) both; pointer-events: none; }
+.wd-ficha.win { box-shadow: 0 0 0 2px rgba(74, 222, 128, .7), 0 0 26px rgba(74, 222, 128, .35); }
+.wd-stamp { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 3px 10px; border-radius: 8px; border: 2px solid #4ade80; color: #4ade80; background: rgba(5, 46, 22, .85); font-family: var(--font-shout); font-style: italic; font-weight: 800; font-size: 18px; transform: rotate(8deg); animation: wdStamp .45s cubic-bezier(.34, 1.56, .64, 1) both; pointer-events: none; }
 @keyframes wdStamp { from { opacity: 0; transform: rotate(8deg) scale(2.4); } to { opacity: 1; transform: rotate(8deg); } }
-@media (prefers-reduced-motion: reduce) { .wd-stamp { animation: none; } }
-@keyframes wdIconPop { 0% { transform: scale(0.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .wd-stamp, .wd-icon.on, .wd-flap { animation: none !important; } }
+@keyframes wdIconPop { 0% { transform: scale(.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+
+/* Antes del primer intento: filas fantasma (no queda un hueco vacío) */
+.wd-ghost { display: flex; flex-direction: column; gap: 6px; }
+.wd-ghost p { font-size: 13px; color: #9aa3c0; margin-bottom: 4px; }
+.wd-ghost .g { height: 44px; border-radius: 10px; border: 1.5px dashed rgba(255, 255, 255, .10); }
+@media (min-width: 1024px) { .wd-ghost .g { height: 58px; border-radius: 12px; } }
+/* Fichas de cada intento */
+.wd-flap.is-g { background: #16a34a; border: 1.5px solid #22c55e; color: #fff; }
+.wd-flap.is-y { background: rgba(252, 211, 77, .16); border: 1.5px solid #fcd34d; color: #fde68a; }
+.wd-flap.is-n { background: #1b2148; border: 1.5px solid rgba(255, 255, 255, .06); color: #9aa3c0; }
+.wd-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px; font-size: 11px; color: #9aa3c0; }
+.wd-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.wd-legend i { width: 12px; height: 12px; border-radius: 4px; }
+.wd-legend i.is-g { background: #16a34a; } .wd-legend i.is-y { background: rgba(252, 211, 77, .2); border: 1.5px solid #fcd34d; } .wd-legend i.is-n { background: #1b2148; }
+@media (min-width: 1024px) {
+  .wd-row { grid-template-columns: 52px repeat(7, minmax(0, 1fr)) !important; gap: 6px !important; }
+  .wd-flap { aspect-ratio: auto !important; height: 58px; border-radius: 12px; font-size: 18px !important; font-family: var(--font-bug) !important; font-weight: 800; }
+  .wd-flap img { width: 30px !important; height: 30px !important; }
+  .wd-avatar { aspect-ratio: auto; height: 58px; border-radius: 12px; }
+  .wd-row-head { font-size: 11px !important; }
+}
 
 .wd-main { min-width: 0; }
 .wd-table { display: flex; flex-direction: column; gap: 4px; width: 100%; }
