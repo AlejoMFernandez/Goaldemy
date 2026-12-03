@@ -12,6 +12,8 @@ import PrizeCard from './PrizeCard.vue'
 const props = defineProps({
   prize: { type: Object, required: true },
   size: { type: [String, Number], default: 46 },
+  // 'center' (arriba, centrada) o 'start' (arriba, alineada a la izquierda de la carta)
+  align: { type: String, default: 'center' },
 })
 
 const hovering = ref(false)
@@ -34,7 +36,7 @@ function toggle() { open.value = !open.value }
   >
     <PrizeCard :prize="prize" :size="size" />
     <Transition name="pp-float">
-      <div v-if="hovering && !open" class="pp-float" @click.stop>
+      <div v-if="hovering && !open" class="pp-float" :class="{ start: align === 'start' }" @click.stop>
         <PrizeCard :prize="prize" size="l" />
       </div>
     </Transition>
@@ -55,6 +57,8 @@ function toggle() { open.value = !open.value }
   position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); z-index: 40;
   filter: drop-shadow(0 20px 40px rgba(0, 0, 0, .55)); pointer-events: none;
 }
+.pp-float.start { left: 0; transform: none; }
+.pp-float.start.pp-float-enter-from, .pp-float.start.pp-float-leave-to { transform: translateY(6px) scale(.92); }
 .pp-float-enter-active, .pp-float-leave-active { transition: opacity .18s ease, transform .18s ease; }
 .pp-float-enter-from, .pp-float-leave-to { opacity: 0; transform: translateX(-50%) translateY(6px) scale(.92); }
 

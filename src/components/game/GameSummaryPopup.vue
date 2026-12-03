@@ -472,7 +472,7 @@ export default {
                 <span class="nx">{{ (levelShown || 0) + 1 }}</span>
               </div>
               <div v-if="nextPrize" class="prz">
-                <PrizePeek class="prz-card" :prize="nextPrize.prize" :size="56" />
+                <PrizePeek class="prz-card" align="start" :prize="nextPrize.prize" :size="56" />
                 <span class="pt">
                   <span class="k">PRÓXIMO PREMIO · NV {{ nextPrize.level }}</span>
                   <span class="n">{{ nextPrizeTypeLabel ? nextPrizeTypeLabel.charAt(0).toUpperCase() + nextPrizeTypeLabel.slice(1) + ' ' : '' }}{{ nextPrize.prize.name }}</span>
