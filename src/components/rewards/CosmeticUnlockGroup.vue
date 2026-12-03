@@ -28,6 +28,25 @@ const props = defineProps({
 })
 const emit = defineEmits(['equip', 'close'])
 
+// Equipar con animación: el botón se llena, al confirmarse salta con un ✓ que se
+// dibuja y la carta brilla una vez. Antes pasaba a verde de golpe.
+const equipping = ref(null)
+const justEquipped = ref(null)
+function onEquip(it) {
+  if (equipping.value || props.equipped[it.code]) return
+  equipping.value = it.code
+  emit('equip', it)
+}
+watch(() => ({ ...props.equipped }), (eq) => {
+  const code = equipping.value
+  if (code && eq[code]) {
+    equipping.value = null
+    justEquipped.value = code
+    setTimeout(() => { if (justEquipped.value === code) justEquipped.value = null }, 1100)
+  }
+}, { deep: true })
+watch(() => props.busy, (b) => { if (!b && equipping.value && !props.equipped[equipping.value]) equipping.value = null })
+
 const vw = ref(window.innerWidth)
 const vh = ref(window.innerHeight)
 function onResize() { vw.value = window.innerWidth; vh.value = window.innerHeight; nextTick(() => goTo(idx.value, false)) }
@@ -137,7 +156,7 @@ onBeforeUnmount(() => {
           role="group"
           :aria-label="`Pieza ${i + 1} de ${items.length}: ${it.name}`"
         >
-          <div class="cg-cardbox">
+          <div class="cg-cardbox" :class="{ 'eq-glow': justEquipped === it.code }">
             <RarityReveal v-if="i === 0" compact :size="cardW" :prize="prizes[i]" @revealed="onIntroDone" />
             <PrizeCard v-else :prize="prizes[i]" :size="cardW" :state="equipped[it.code] ? 'equipped' : 'new'" />
           </div>
@@ -149,11 +168,18 @@ onBeforeUnmount(() => {
               v-if="it.type !== 'powerup'"
               type="button"
               class="cg-eq"
-              :class="{ done: equipped[it.code] }"
-              :disabled="busy || !!equipped[it.code]"
+              :class="{ done: equipped[it.code], loading: equipping === it.code, pop: justEquipped === it.code }"
+              :disabled="busy || !!equipped[it.code] || !!equipping"
               :tabindex="i === idx ? 0 : -1"
-              @click="emit('equip', it)"
-            >{{ equipped[it.code] ? '✓ Equipado' : 'Equipar' }}</button>
+              @click="onEquip(it)"
+            >
+              <i class="fill" aria-hidden="true"></i>
+              <span class="lb">
+                <svg v-if="equipped[it.code]" class="ck" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+                {{ equipped[it.code] ? 'Equipado' : equipping === it.code ? 'Equipando…' : 'Equipar' }}
+              </span>
+              <i v-if="justEquipped === it.code" class="ring" aria-hidden="true"></i>
+            </button>
           </div>
         </div>
       </div>
@@ -242,7 +268,22 @@ onBeforeUnmount(() => {
 .cg-eq { margin-top: 5px; min-height: 44px; min-width: 132px; padding: 0 22px; border-radius: 12px; cursor: pointer;
   font-family: var(--font-bug); font-weight: 800; text-transform: uppercase; letter-spacing: .1em; font-size: 15px;
   color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid color-mix(in srgb, var(--rk) 55%, transparent); }
-.cg-eq.done { color: #86efac; border-color: rgba(134, 239, 172, .45); }
+.cg-eq { position: relative; overflow: visible; isolation: isolate; }
+.cg-eq .fill { position: absolute; inset: 0; border-radius: inherit; z-index: -1; background: linear-gradient(90deg, #16a34a, #22c55e); transform: scaleX(0); transform-origin: left; transition: transform .2s; }
+.cg-eq.loading .fill { transform: scaleX(.85); transition: transform 1.6s cubic-bezier(.1, .7, .3, 1); }
+.cg-eq.done .fill { transform: scaleX(1); transition: transform .25s ease-out; }
+.cg-eq .lb { display: inline-flex; align-items: center; gap: 8px; }
+.cg-eq.done { color: #fff; border-color: #22c55e; }
+.cg-eq .ck path { stroke-dasharray: 24; stroke-dashoffset: 0; }
+.cg-eq.pop { animation: cg-eq-pop .5s cubic-bezier(.34, 1.56, .64, 1); }
+.cg-eq.pop .ck path { animation: cg-eq-ck .4s ease-out .1s both; }
+.cg-eq .ring { position: absolute; inset: -2px; border-radius: inherit; border: 2px solid #4ade80; pointer-events: none; animation: cg-eq-ring .7s ease-out forwards; }
+@keyframes cg-eq-pop { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes cg-eq-ck { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@keyframes cg-eq-ring { from { opacity: .9; transform: scale(1); } to { opacity: 0; transform: scale(1.35, 1.8); } }
+.cg-cardbox.eq-glow { animation: cg-eq-glow 1s ease-out; border-radius: 18px; }
+@keyframes cg-eq-glow { 0% { filter: drop-shadow(0 0 0 rgba(74, 222, 128, 0)); } 30% { filter: drop-shadow(0 0 26px rgba(74, 222, 128, .85)) brightness(1.15); } 100% { filter: drop-shadow(0 0 0 rgba(74, 222, 128, 0)); } }
+@media (prefers-reduced-motion: reduce) { .cg-eq.pop, .cg-eq.pop .ck path, .cg-eq .ring, .cg-cardbox.eq-glow { animation: none; } .cg-eq .fill { transition: none; } }
 .cg-eq:disabled { cursor: default; }
 .cg-eq:not(:disabled):active { transform: scale(.96); }
 

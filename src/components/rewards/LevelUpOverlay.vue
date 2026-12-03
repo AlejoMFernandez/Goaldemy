@@ -31,7 +31,7 @@ import PrizeCard from './PrizeCard.vue'
 import PowerupIcon from './PowerupIcon.vue'
 import CosmeticIcon from './CosmeticIcon.vue'
 import CosmeticPreview from './CosmeticPreview.vue'
-import { success as hapticSuccess, tap as hapticTap } from '@/services/haptics'
+import { success as hapticSuccess, tap as hapticTap, heavy as hapticHeavy } from '@/services/haptics'
 import { createForge, FORGE_SOUNDS } from '@/services/rank-forge'
 import { RARITY } from '@/services/rarity'
 
@@ -191,14 +191,16 @@ function pum(level, big) {
   pumKey.value++
   soundManager.playBig(big ? 'pum' : 'pumSmall')
   if (big) {
+    hapticHeavy()
+    setTimeout(() => soundManager.play('levelUp'), 120)
     flash()
     nextTick(() => {
       const el = numEl.value
       if (el) { const c = center(el); sparks(c.x, c.y, 34, ['#fcd34d', '#fff', '#fde68a'], 160) }
       stageEl.value?.animate?.([
-        { transform: 'translate(0,0)' }, { transform: 'translate(-6px,3px)' }, { transform: 'translate(5px,-3px)' },
-        { transform: 'translate(-3px,2px)' }, { transform: 'translate(0,0)' },
-      ], { duration: 360, easing: 'ease-out' })
+        { transform: 'translate(0,0)' }, { transform: 'translate(-14px,7px) rotate(-.4deg)' }, { transform: 'translate(12px,-8px) rotate(.4deg)' },
+        { transform: 'translate(-8px,5px)' }, { transform: 'translate(5px,-3px)' }, { transform: 'translate(-2px,1px)' }, { transform: 'translate(0,0)' },
+      ], { duration: 520, easing: 'ease-out' })
     })
   }
 }
@@ -422,19 +424,15 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
           <div class="lv4-body" @click.self="skip">
           <div class="lv4-head" @click="skip">
             <p class="lv4-kick" :class="{ in: lp >= 1 }">{{ levelsUp > 1 ? `¡SUBISTE ${levelsUp} NIVELES!` : '¡SUBISTE DE NIVEL!' }}</p>
-            <div ref="numEl" class="lv4-badge" :class="{ big: bigPum }">
-              <span class="glow" aria-hidden="true"></span>
-              <span class="rim" aria-hidden="true"></span>
-              <span class="face">
-                <span class="hl" aria-hidden="true"></span>
-                <span class="shine" aria-hidden="true"></span>
-                <span class="nv">NIVEL</span>
-                <span :key="pumKey" class="n" :class="bigPum ? 'pum' : 'pum-s'">{{ shownLevel }}</span>
-              </span>
-              <img v-if="newTier?.image" :src="newTier.image" :alt="`Rango ${newTier.label}`" class="crest" />
+            <!-- El número gigante que golpea la pantalla (el ¡PUM! del moodboard 03, pedido de Alejo) -->
+            <div ref="numEl" class="lvo-num lv4-pum" :class="{ big: bigPum }">
+              <span class="nv">NIVEL</span>
+              <span :key="pumKey" class="n" :class="bigPum ? 'pum' : 'pum-s'">{{ shownLevel }}</span>
+              <span v-if="bigPum" :key="'s' + pumKey" class="shock" aria-hidden="true"></span>
+              <span v-if="bigPum" :key="'t' + pumKey" class="shock s2" aria-hidden="true"></span>
               <span v-if="combo > 1 && lp < 3" :key="'c' + combo" class="lvo-combo">×{{ combo }}</span>
             </div>
-            <span class="lv4-tier" :class="{ in: lp >= 2 }">{{ tierLine }}</span>
+            <span class="lv4-tier" :class="{ in: lp >= 2 }"><img v-if="newTier?.image" :src="newTier.image" alt="" class="lv4-tier-ic" />{{ tierLine }}</span>
             <div class="lv4-bar" :class="{ in: lp >= 1, done: barDone }">
               <span class="a">{{ barDone ? current.newLevel : barLevel }}</span>
               <span class="track"><i :style="{ width: barPct + '%' }"></i><b>{{ barDone ? `¡Nivel ${current.newLevel}!` : `Nivel ${barLevel} → ${barLevel + 1}` }}</b></span>
@@ -512,6 +510,10 @@ watch(() => notificationsState.achievementQueue.length, (len) => {
 .n.pum { animation: lvo-pum .6s cubic-bezier(.16, 1, .3, 1); }
 @keyframes lvo-pums { 0% { transform: scale(1.35); opacity: .4; } 100% { transform: none; opacity: 1; } }
 @keyframes lvo-pum { 0% { transform: scale(3); opacity: 0; filter: blur(12px); } 45% { transform: scale(.92); opacity: 1; filter: none; } 100% { transform: none; } }
+.lvo-num .shock.s2 { animation-delay: .12s; border-width: 2px; border-color: #fff; }
+.lv4-pum { margin-top: 6px; }
+.lv4-pum .n { font-size: clamp(110px, min(30vw, 26vh), 220px); }
+.lv4-tier-ic { width: 22px; height: 26px; object-fit: contain; vertical-align: -6px; margin-right: 6px; }
 .lvo-num .shock { position: absolute; left: 50%; top: 58%; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 4px solid #fcd34d; opacity: 0; animation: lvo-shock .7s ease-out; pointer-events: none; }
 @keyframes lvo-shock { 0% { opacity: .9; transform: scale(.3); } 100% { opacity: 0; transform: scale(3.6); } }
 .lvo-combo { position: absolute; right: -8px; top: 4px; font-family: var(--font-shout); font-weight: 800; font-style: italic; font-size: 34px; line-height: 1; color: #fde68a; text-shadow: 0 3px 0 #b45309, 0 0 18px rgba(252, 211, 77, .7); transform: rotate(-8deg); animation: lvo-combo .45s cubic-bezier(.34, 1.56, .64, 1) both; }
