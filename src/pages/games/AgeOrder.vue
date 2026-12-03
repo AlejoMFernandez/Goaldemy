@@ -262,7 +262,7 @@ export default {
       @close="overlayOpen = false"
       @start="startChallenge"
     />
-    <div class="space-y-4 w-full max-w-2xl mx-auto self-start mt-3">
+    <div class="space-y-4 w-full max-w-2xl lg:max-w-5xl mx-auto self-start mt-3">
 
       <div class="relative space-y-4" ref="confettiHost">
         <ScoreBug :timed="false" :corrects="corrects" :target="slots.length || 5" :xp="xpEarned" />

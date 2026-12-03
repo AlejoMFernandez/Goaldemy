@@ -50,6 +50,18 @@ if (typeof window !== 'undefined' && window.matchMedia) {
 onBeforeUnmount(() => mq?.removeEventListener?.('change', onMq))
 const horizontal = computed(() => props.variant === 'team' || (props.variant === 'timeline' && !narrow.value))
 const vline = computed(() => props.variant === 'timeline' && !horizontal.value)
+
+// Entrada en cascada SÓLO al aparecer el tablero: al reordenar, Vue mueve los nodos en
+// el DOM y eso reiniciaba la animación (la carta "se teletransportaba" con un parpadeo).
+const intro = ref(true)
+let introTimer = null
+function playIntro() {
+  intro.value = true
+  clearTimeout(introTimer)
+  introTimer = setTimeout(() => { intro.value = false }, 900 + (props.items?.length || 5) * 70)
+}
+watch(() => props.items, playIntro, { immediate: true })
+onBeforeUnmount(() => clearTimeout(introTimer))
 const n = computed(() => props.order.length)
 // 6+ cartas en fila (Difícil = 7) no entran en un celu de 375 px con el nombre
 // completo: modo "apretado" con apellido solo y letra ≥ 12 px (ver CSS .is-crowded).
@@ -293,7 +305,7 @@ const spread = computed(() => vMax.value - vMin.value)
 </script>
 
 <template>
-  <div class="olad" :class="[`v-${variant}`, { horiz: horizontal, vline, 'is-crowded': crowded, 'is-locked': locked || !!result, 'is-dragging': dragPos != null }]" :style="{ '--n': n }">
+  <div class="olad" :class="[`v-${variant}`, { horiz: horizontal, vline, intro, 'is-crowded': crowded, 'is-locked': locked || !!result, 'is-dragging': dragPos != null }]" :style="{ '--n': n }">
     <div v-if="!horizontal" class="olad-end top" aria-hidden="true">
       <svg v-if="vline" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
       <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4l9 14H3z" /></svg>
@@ -387,7 +399,10 @@ const spread = computed(() => vMax.value - vMin.value)
 
 <style scoped>
 .olad { display: grid; gap: 10px; user-select: none; -webkit-user-select: none; }
-.olad-ends { display: flex; justify-content: space-between; font-family: var(--font-bug); font-weight: 800; text-transform: uppercase; letter-spacing: .1em; font-size: 12px; color: #8b93b8; padding: 0 4px; }
+.olad-ends { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--font-shout); font-style: italic; font-weight: 800; text-transform: uppercase; font-size: 22px; line-height: 1; color: #8b93b8; padding: 0 4px; }
+.olad-ends span:first-child { color: #fcd34d; }
+.v-timeline .olad-ends span:last-child { color: #a78bfa; }
+@media (min-width: 1024px) { .olad-ends { font-size: 30px; } }
 .olad-board { position: relative; }
 .olad-list { display: flex; flex-direction: column; gap: 8px; }
 .horiz .olad-list { flex-direction: row; gap: clamp(4px, 1.4vw, 10px); }
@@ -397,7 +412,7 @@ const spread = computed(() => vMax.value - vMin.value)
 .olad-card:focus-visible { box-shadow: 0 0 0 2px #fcd34d; }
 .olad-card.is-picked { box-shadow: 0 0 0 2px #fcd34d, 0 12px 26px rgba(0, 0, 0, .45); }
 /* Entrada en cascada (Moodboard 10): nada aparece de golpe */
-.olad-card { animation: olad-deal .5s cubic-bezier(.22, 1.2, .36, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+.olad.intro .olad-card { animation: olad-deal .5s cubic-bezier(.22, 1.2, .36, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
 @keyframes olad-deal { from { opacity: 0; translate: 0 16px; scale: .94; } to { opacity: 1; translate: 0 0; scale: 1; } }
 /* Extremos de las verticales: grandes y claros (Más caro / Más barato) */
 .olad-end { display: flex; align-items: center; gap: 8px; padding: 0 4px; font-family: var(--font-shout); font-weight: 800; font-style: italic; text-transform: uppercase; font-size: 26px; line-height: 1; letter-spacing: .01em; }
@@ -449,16 +464,17 @@ const spread = computed(() => vMax.value - vMin.value)
 @keyframes olad-stamp { 0% { opacity: 0; transform: scale(2) rotate(-12deg); } 60% { opacity: 1; transform: scale(.92) rotate(-5deg); } 100% { transform: scale(1) rotate(-4deg); } }
 
 /* ── FOTO DE EQUIPO ── */
-.v-team .olad-board { padding-left: 22px; background: linear-gradient(180deg, rgba(16, 185, 129, .08), rgba(16, 185, 129, .02)); border-radius: 14px; padding-top: 10px; padding-bottom: 6px; }
-.olad-ruler { position: absolute; left: 6px; top: 10px; bottom: 58px; width: 10px; display: flex; flex-direction: column; justify-content: space-between; border-right: 2px solid rgba(94, 234, 212, .5); }
-.olad-ruler i { display: block; height: 2px; background: rgba(94, 234, 212, .5); }
+.v-team .olad-board { padding-left: 22px; background: linear-gradient(180deg, #1a2250, #0d1330); border: 1px solid rgba(255, 255, 255, .08); border-radius: 20px; padding-top: 14px; padding-bottom: 8px; padding-right: 8px; }
+.olad-ruler { position: absolute; left: 6px; top: 14px; bottom: 62px; width: 10px; display: flex; flex-direction: column; justify-content: space-between; border-right: 2px solid rgba(255, 255, 255, .22); }
+.olad-ruler i { display: block; height: 2px; background: rgba(255, 255, 255, .22); }
 .olad-ruler i:nth-child(odd) { width: 60%; margin-left: 40%; }
 .v-team .olad-list { align-items: flex-end; min-height: calc(clamp(150px, 34vw, 220px) + 64px); }
 .v-team .olad-card { flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 4px; padding: 6px 2px 8px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, .08); background: rgba(7, 10, 26, .35); }
 .v-team .olad-card.is-picked, .v-team .olad-card:focus-visible { border-color: #fcd34d; background: rgba(252, 211, 77, .10); box-shadow: none; }
 .v-team .fig { --h: .72; position: relative; width: min(100%, 64px); height: calc(clamp(150px, 34vw, 220px) * var(--h)); display: flex; flex-direction: column; align-items: center; transition: height .7s cubic-bezier(.34, 1.3, .64, 1); }
 .v-team .fig .head { flex: none; width: 70%; aspect-ratio: 1; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); pointer-events: none; }
-.v-team .fig .body { flex: 1; width: 62%; margin-top: 3px; border-radius: 12px 12px 4px 4px; background: linear-gradient(180deg, #2dd4bf, #0f766e); }
+.v-team .fig .body { flex: 1; width: 62%; margin-top: 3px; border-radius: 14px 14px 4px 4px; background: linear-gradient(180deg, rgba(255, 255, 255, .26), rgba(255, 255, 255, .06)); }
+.v-team .olad-card.is-picked .fig .body { background: linear-gradient(180deg, rgba(252, 211, 77, .5), rgba(252, 211, 77, .1)); }
 .v-team .fig .mark { position: absolute; top: -3px; left: -14%; right: -14%; border-top: 2px dashed rgba(252, 211, 77, .7); }
 .v-team .olad-card.is-ok .fig .body { background: linear-gradient(180deg, #4ade80, #15803d); }
 .v-team .olad-card.is-bad .fig .body { background: linear-gradient(180deg, #f87171, #991b1b); }
@@ -485,13 +501,32 @@ const spread = computed(() => vMax.value - vMin.value)
   .v-stairs .olad-card .ph { width: 32px; height: 32px; }
 }
 
+.v-team .val { color: #fde68a; }
+@media (min-width: 1024px) {
+  .v-team .olad-board { padding-left: 34px; padding-right: 14px; }
+  .v-team .olad-ruler { left: 12px; width: 14px; }
+  .v-team .olad-list { gap: 18px; min-height: calc(330px + 80px); }
+  .v-team .fig { width: min(100%, 110px); height: calc(330px * var(--h)); }
+  .v-team .olad-card { padding: 10px 6px 12px; }
+  .v-team .nm { font-family: var(--font-title, inherit); font-weight: 700; font-size: 15px; }
+  .v-team .val { font-size: 24px; }
+}
+
 /* ── LÍNEA DE TIEMPO ── */
-.v-timeline .olad-card { flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 4px; padding: 8px 4px; border-radius: 12px; border: 1.5px solid rgba(255, 255, 255, .12); background: #141a38; }
+.v-timeline .olad-card { flex: 1 1 0; min-width: 0; display: grid; justify-items: center; gap: 6px; padding: 10px 6px; border-radius: 16px; border: 1.5px solid rgba(255, 255, 255, .10); background: linear-gradient(180deg, #1a2250, #111735); }
 .v-timeline .olad-card .ph { width: min(100%, 52px); aspect-ratio: 1; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px rgba(255, 255, 255, .15); pointer-events: none; }
 .v-timeline .olad-card.is-ok { border-color: #4ade80; }
 .v-timeline .olad-card.is-bad { border-color: #ef4444; }
 .olad-axis { position: relative; height: 54px; margin-top: 12px; }
-.olad-axis .line { position: absolute; left: 0; right: 0; top: 34px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, #fda4af, #fb7185); }
+.olad-axis .line { position: absolute; left: 0; right: 0; top: 33px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #fcd34d, #a78bfa); }
+@media (min-width: 1024px) {
+  .v-timeline.horiz .olad-list { gap: 16px; }
+  .v-timeline.horiz .olad-card { padding: 14px 10px 16px; border-radius: 18px; gap: 8px; }
+  .v-timeline.horiz .olad-card .ph { width: min(100%, 120px); aspect-ratio: 4 / 5; border-radius: 14px; object-position: top; box-shadow: none; background: rgba(255, 255, 255, .05); }
+  .v-timeline.horiz .nm { font-family: var(--font-title, inherit); font-weight: 700; font-size: 16px; }
+  .v-timeline.horiz .val { font-size: 26px; }
+  .v-timeline.horiz .val.stamp { padding: 6px 12px; }
+}
 .olad-axis .pin { position: absolute; top: 0; width: 28px; margin-left: -14px; display: grid; justify-items: center; opacity: 0; transform: translateY(-18px); transition: opacity .3s, transform .45s cubic-bezier(.34, 1.56, .64, 1), left .5s; }
 .olad-axis .pin.in { opacity: 1; transform: none; }
 .olad-axis .pin img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; }

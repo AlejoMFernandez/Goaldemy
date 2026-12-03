@@ -87,6 +87,7 @@ export default {
   components: { GameShell, GamePreviewModal, GameSummaryPopup, ScoreBug, PlayerSearch },
   data() {
     return {
+      gridIntro: true,
       loading: true,
       allPlayers: [],
       gridConfig: null,
@@ -186,6 +187,11 @@ export default {
         return
       }
       this.gridConfig = grid
+      // Entrada en diagonal sólo al aparecer: después, cambiar de estado una celda
+      // reiniciaba la animación y la celda desaparecía unos segundos.
+      this.gridIntro = true
+      clearTimeout(this._introT)
+      this._introT = setTimeout(() => { this.gridIntro = false }, 1600)
       this.cells = Array.from({ length: 3 }, () =>
         Array.from({ length: 3 }, () => ({ player: null, guessesLeft: this.guessesPerCell, failed: false, inLine: false }))
       )
@@ -355,19 +361,19 @@ export default {
       <!-- GRID TABLE -->
       <div class="grid-table select-none">
         <div class="grid-corner"></div>
-        <div v-for="(col, ci) in gridConfig.cols" :key="'ch-'+ci" class="grid-col-header grid-deal" :style="{ animationDelay: (ci * 80) + 'ms' }">
+        <div v-for="(col, ci) in gridConfig.cols" :key="'ch-'+ci" class="grid-col-header" :class="{ 'grid-deal': gridIntro }" :style="{ animationDelay: (ci * 80) + 'ms' }">
           <img v-if="flagSrc(col)" :src="flagSrc(col)" alt="" class="grid-flag" />
           <span class="grid-label">{{ col.label }}</span>
         </div>
 
         <template v-for="(row, ri) in gridConfig.rows" :key="'r-'+ri">
-          <div class="grid-row-header grid-deal" :style="{ animationDelay: (120 + ri * 80) + 'ms' }">
+          <div class="grid-row-header" :class="{ 'grid-deal': gridIntro }" :style="{ animationDelay: (120 + ri * 80) + 'ms' }">
             <img v-if="teamLogoForRow(ri)" :src="teamLogoForRow(ri)" alt="" class="grid-logo" />
             <span class="grid-label">{{ row.label }}</span>
           </div>
           <div v-for="(col, ci) in gridConfig.cols" :key="'c-'+ri+'-'+ci" :ref="el => setCellRef(ri, ci, el)"
                :class="[
-                 'grid-cell grid-deal',
+                 'grid-cell', gridIntro ? 'grid-deal' : '',
                  cells[ri][ci].player ? 'is-ok' : cells[ri][ci].failed ? 'is-bad' : (activeCell && activeCell.row === ri && activeCell.col === ci) ? 'is-active' : 'is-empty',
                  cells[ri][ci].inLine ? 'grid-cell-line' : '',
                  stampKey === `${ri}-${ci}` ? 'grid-cell-stamp' : '',

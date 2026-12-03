@@ -452,7 +452,7 @@ export default {
                 <img :src="leftPlayer.teamLogo" :alt="leftPlayer.teamName" />
                 <span>{{ leftPlayer.teamName }}</span>
               </span>
-              <span v-if="leftPlayer" class="hl-val">{{ statDisplay(currentCategory.field(leftPlayer), currentCategory.unit) }}</span>
+              <span v-if="leftPlayer" class="hl-val">{{ currentCategory.field(leftPlayer) }}<small v-if="currentCategory.unit">{{ currentCategory.unit }}</small></span>
             </div>
 
             <div ref="rightCard" class="hl-side hl-side-r" :class="resultClass">
@@ -463,7 +463,7 @@ export default {
                 <img :src="rightPlayer.teamLogo" :alt="rightPlayer.teamName" />
                 <span>{{ rightPlayer.teamName }}</span>
               </span>
-              <span class="hl-val" :class="{ q: !revealed }">{{ revealed ? statDisplay(animRightVal, currentCategory.unit) : '?' }}</span>
+              <span class="hl-val" :class="{ q: !revealed }">{{ revealed ? animRightVal : '?' }}<small v-if="revealed && currentCategory.unit">{{ currentCategory.unit }}</small></span>
             </div>
 
             <span class="hl-mid">VS</span>
@@ -591,6 +591,9 @@ export default {
 .hl-team span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hl-val { position: relative; font-weight: 800; font-size: 2.4rem; line-height: 1; color: #fff; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.4); font-variant-numeric: tabular-nums; }
 .hl-val.q { color: var(--play-400); }
+/* La unidad chica al lado del número (antes "181 cm" partía en dos renglones) */
+.hl-val { white-space: nowrap; }
+.hl-val small { margin-left: .12em; font-size: .4em; font-weight: 800; color: rgba(255, 255, 255, .75); text-shadow: none; }
 
 .hl-mid {
   position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%) skewX(-10deg); z-index: 3;
@@ -609,7 +612,7 @@ export default {
 }
 .hl-btn svg { width: 22px; height: 22px; }
 .hl-btn:active:not(:disabled) { transform: translateY(4px); }
-.hl-btn:disabled { opacity: 0.4; pointer-events: none; }
+.hl-btn:disabled { opacity: 0.6; filter: saturate(.7); pointer-events: none; }
 .hl-btn-up { background: linear-gradient(180deg, #86efac, #22c55e); color: #052e16; box-shadow: 0 6px 0 #15803d; }
 .hl-btn-dn { background: linear-gradient(180deg, #fca5a5, #ef4444); color: #3b0a0a; box-shadow: 0 6px 0 #b91c1c; }
 .hl-btn-up:active:not(:disabled) { box-shadow: 0 2px 0 #15803d; } .hl-btn-dn:active:not(:disabled) { box-shadow: 0 2px 0 #b91c1c; }
@@ -631,9 +634,10 @@ export default {
 }
 @media (min-width: 768px) {
   .hl-vs { min-height: 380px; border-radius: 24px; }
-  .hl-photo { width: 150px; height: 190px; border-radius: 18px; }
+  .hl-photo { width: 132px; height: 160px; border-radius: 18px; }
+  .hl-vs { min-height: 340px; }
   .hl-name { font-size: 24px; }
-  .hl-val { font-size: 5rem; }
+  .hl-val { font-size: 4.2rem; }
 }
 @media (prefers-reduced-motion: reduce) { .hl-catbox.flip { animation: none; } }
 </style>

@@ -617,7 +617,7 @@ option:disabled { color: #64748b; }
 .sbug-xp b { color: var(--play-400); }
 .sbug-pop { animation: sbug-pop .4s cubic-bezier(.34,1.56,.64,1); }
 @keyframes sbug-pop { 35% { transform: scale(1.18); } }
-.sbug-side { display: flex; align-items: center; gap: 8px; }
+.sbug-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sbug-balls { display: flex; gap: 3px; }
 .sbug-balls i { width: 15px; height: 15px; border-radius: 50%; border: 1.5px dashed rgba(255,255,255,.22); display: block; transition: background .3s, border-color .3s; }
 .sbug-balls i.on { border: 0; background: radial-gradient(circle at 35% 30%, #fff, #cbd5e1 60%, #94a3b8); box-shadow: 0 0 8px rgba(255,255,255,.4); animation: sbug-pop .4s cubic-bezier(.34,1.56,.64,1); }
@@ -626,8 +626,8 @@ option:disabled { color: #64748b; }
 .sbug-lives svg.off { opacity: .2; transform: scale(.7); }
 
 /* Cadena (Mayor o menor) */
-.sbug-chain { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; max-width: 220px; }
-.sbug-chain i { width: 20px; height: 12px; border-radius: 7px; border: 3px solid rgba(255,255,255,.18); display: block; transition: border-color .3s, opacity .3s, transform .3s; }
+.sbug-chain { flex: 1; min-width: 0; display: flex; gap: 3px; align-items: center; justify-content: flex-end; flex-wrap: nowrap; }
+.sbug-chain i { flex: 0 1 20px; min-width: 7px; height: 12px; border-radius: 7px; border: 3px solid rgba(255,255,255,.18); display: block; transition: border-color .3s, opacity .3s, transform .3s; }
 .sbug-chain i.on { border-color: var(--play-400); box-shadow: 0 0 8px rgba(252,211,77,.6); animation: sbug-pop .35s cubic-bezier(.34,1.56,.64,1); }
 .sbug-chain i.broken { border-color: var(--mb-danger); transform: rotate(25deg) translateY(4px); opacity: .5; }
 
@@ -870,3 +870,4 @@ option:disabled { color: #64748b; }
 .fv-cta--ghost { color: #e8ecf7; background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); box-shadow: none; font-size: 18px; }
 .fv-cta--ghost:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .fv-cta { transition: none; } }
+.sbug-wrap .sbug-side:has(.sbug-chain) { flex: 1; }

@@ -15,7 +15,7 @@
  * donde el teclado del celu las tapaba). Con window.visualViewport se limita el
  * alto de la lista al espacio visible y se sube el input sobre el teclado.
  */
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { getAllPlayers } from '../../services/players'
 
 const props = defineProps({
@@ -123,8 +123,27 @@ function choose(player) {
   open.value = false
 }
 
+// Teclado: ↑/↓ recorren las sugerencias; Enter elige la marcada (o la primera);
+// Espacio elige SÓLO si ya te moviste con las flechas (si no, es un espacio del nombre).
+const active = ref(-1)
+const navigated = ref(false)
+watch(suggestions, () => { active.value = suggestions.value.length ? 0 : -1; navigated.value = false })
+function move(d) {
+  const n = suggestions.value.length
+  if (!n) return
+  open.value = true
+  navigated.value = true
+  active.value = (active.value + d + n) % n
+}
 function onEnter() {
-  if (suggestions.value.length) choose(suggestions.value[0])
+  if (!suggestions.value.length) return
+  choose(suggestions.value[Math.max(0, active.value)])
+}
+function onSpace(e) {
+  if (navigated.value && open.value && suggestions.value.length && active.value >= 0) {
+    e.preventDefault()
+    choose(suggestions.value[active.value])
+  }
 }
 
 function onBlur() {
@@ -153,7 +172,7 @@ defineExpose({ shake, focus })
 </script>
 
 <template>
-  <div class="relative w-full">
+  <div class="ps relative w-full">
     <input
       ref="inputEl"
       v-model="query"
@@ -169,7 +188,15 @@ defineExpose({ shake, focus })
       @focus="onFocus"
       @input="open = true"
       @blur="onBlur"
+      role="combobox"
+      :aria-expanded="open && suggestions.length > 0"
+      aria-autocomplete="list"
+      :aria-activedescendant="active >= 0 && suggestions[active] ? 'ps-opt-' + suggestions[active].id : undefined"
       @keydown.enter.prevent="onEnter"
+      @keydown.down.prevent="move(1)"
+      @keydown.up.prevent="move(-1)"
+      @keydown.space="onSpace"
+      @keydown.esc="open = false"
     />
     <div
       v-if="open && suggestions.length"
@@ -177,11 +204,16 @@ defineExpose({ shake, focus })
       :class="dropUp ? 'bottom-full mb-1' : 'mt-1'"
       :style="{ maxHeight: listMax + 'px' }"
     >
-      <ul>
+      <ul role="listbox">
         <li
-          v-for="p in suggestions"
+          v-for="(p, i) in suggestions"
+          :id="'ps-opt-' + p.id"
           :key="p.id"
-          class="px-3 py-2 min-h-[44px] cursor-pointer text-slate-200 flex items-center gap-2 hover:bg-white/10 transition-colors"
+          role="option"
+          :aria-selected="i === active"
+          class="ps-opt px-3 py-2 min-h-[44px] cursor-pointer text-slate-200 flex items-center gap-2 transition-colors"
+          :class="{ on: i === active }"
+          @mouseenter="active = i"
           @mousedown.prevent="choose(p)"
         >
           <img
@@ -201,11 +233,10 @@ defineExpose({ shake, focus })
 </template>
 
 <style scoped>
-.ps-highlight {
-  background: transparent;
-  color: rgb(252, 211, 77); /* amber-300 */
-  font-weight: 700;
-}
+/* El nombre llega por v-html: sin :deep el estilo no aplicaba y salía el amarillo del navegador */
+.ps :deep(.ps-highlight) { background: none; color: #fcd34d; font-weight: 800; text-decoration: underline; text-decoration-color: rgba(252, 211, 77, .45); text-underline-offset: 3px; }
+.ps-opt { border-left: 3px solid transparent; }
+.ps-opt.on { background: rgba(252, 211, 77, .10); border-left-color: #fcd34d; }
 
 .ps-shake {
   animation: ps-shake-anim 400ms ease-in-out;
