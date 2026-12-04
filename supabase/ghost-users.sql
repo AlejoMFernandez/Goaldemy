@@ -15,12 +15,15 @@ RETURNS TABLE (
   created_at timestamptz, email_confirmed_at timestamptz, last_sign_in_at timestamptz
 )
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, auth AS $$
+#variable_conflict use_column
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.user_profiles WHERE id = auth.uid() AND role = 'admin') THEN
+  -- Columnas calificadas: `id`/`role` sin alias chocan con las columnas de salida
+  -- (42702 "column reference id is ambiguous"). Casts: email/display_name son varchar.
+  IF NOT EXISTS (SELECT 1 FROM public.user_profiles up WHERE up.id = auth.uid() AND up.role = 'admin') THEN
     RAISE EXCEPTION 'not_authorized';
   END IF;
   RETURN QUERY
-    SELECT p.id, p.email, p.display_name, p.avatar_url, p.role, p.created_at,
+    SELECT p.id, p.email::text, p.display_name::text, p.avatar_url::text, p.role::text, p.created_at,
            u.email_confirmed_at, u.last_sign_in_at
     FROM public.user_profiles p
     JOIN auth.users u ON u.id = p.id

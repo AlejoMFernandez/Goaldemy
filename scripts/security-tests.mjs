@@ -12,6 +12,10 @@
 //   · logros de usuarios (user_achievements)
 //   · ids de proveedor de pago en plans
 //
+// Con ADMIN_TEST_EMAIL + ADMIN_TEST_PASSWORD (en .env.local o el entorno) además
+// inicia sesión como admin y verifica que get_users_admin devuelva 200 con una lista
+// (regresión del 42702 "column reference id is ambiguous" de dic-2026).
+//
 // Variables opcionales: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY (por defecto, las de prod).
 // Si la red no llega a Supabase, sale con 2 (no "pasa" en silencio).
 
@@ -105,6 +109,9 @@ async function main() {
     else ok('PATCH plans sin login', `HTTP ${r.status}`)
   }
 
+  // 8) Con sesión de admin: el panel tiene que poder listar usuarios.
+  await adminChecks()
+
   console.log('')
   if (networkErrors) {
     console.log(`No se pudo llegar a Supabase en ${networkErrors} pedido(s): resultado no concluyente.`)
@@ -116,5 +123,37 @@ async function main() {
   }
   console.log('Todo OK: sin login no se leen datos privados.')
 }
+
+async function adminChecks() {
+  const email = process.env.ADMIN_TEST_EMAIL
+  const password = process.env.ADMIN_TEST_PASSWORD
+  if (!email || !password) {
+    console.log('  - get_users_admin (admin) — salteada: faltan ADMIN_TEST_EMAIL / ADMIN_TEST_PASSWORD')
+    return
+  }
+  const login = await call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) })
+  const token = login.body?.access_token
+  if (login.status !== 200 || !token) { fail('login admin', `HTTP ${login.status}`); return }
+  const r = await call('/rest/v1/rpc/get_users_admin', { method: 'POST', body: '{}', headers: { Authorization: `Bearer ${token}` } })
+  if (r.status !== 200 || !Array.isArray(r.body)) {
+    const msg = typeof r.body === 'object' && r.body ? (r.body.code ? `${r.body.code} ${r.body.message || ''}` : '') : String(r.body || '').slice(0, 120)
+    fail('get_users_admin (admin)', `HTTP ${r.status} ${msg}`.trim())
+  } else ok('get_users_admin (admin)', `HTTP 200 · ${r.body.length} usuarios`)
+
+  // Mismo tipo de regresión (42804/42883) en la pestaña Reportes.
+  const rr = await call('/rest/v1/rpc/admin_list_reports', { method: 'POST', body: JSON.stringify({ p_status: 'all' }), headers: { Authorization: `Bearer ${token}` } })
+  if (rr.status !== 200 || !Array.isArray(rr.body)) fail('admin_list_reports (admin)', `HTTP ${rr.status} ${rr.body?.code || ''} ${rr.body?.message || ''}`.trim())
+  else ok('admin_list_reports (admin)', `HTTP 200 · ${rr.body.length} reportes`)
+}
+
+// .env.local (si existe) para las credenciales de admin, sin dependencias.
+try {
+  const fs = await import('node:fs')
+  const txt = fs.readFileSync(new URL('../.env.local', import.meta.url), 'utf8')
+  for (const line of txt.split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '')
+  }
+} catch {}
 
 main()
