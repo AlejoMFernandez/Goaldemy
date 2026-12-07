@@ -1,15 +1,15 @@
 {
   "season": "2026/2027",
-  "generatedAt": "2026-11-30T06:13:07.656Z",
+  "generatedAt": "2026-12-07T06:13:27.787Z",
   "source": "FotMob player page mainLeague (temporada/liga principal de cada jugador)",
   "teams": {
     "refreshed": 42,
     "kept": 0
   },
   "players": {
-    "total": 1226,
-    "statsUpdated": 1136,
-    "statsFallback": 89,
+    "total": 1232,
+    "statsUpdated": 1140,
+    "statsFallback": 91,
     "extraAdded": 36,
     "extraFailed": 0
   }
