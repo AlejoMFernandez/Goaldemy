@@ -89,6 +89,8 @@ export default {
       freshIds: {},
       quickReplies: ['🔥', '😂', '⚽', 'GG', '¿Revancha?'],
       sendPulse: 0,
+      floatMin: false,
+      floatUnread: 0,
       // Amigos que se acaban de conectar (aro verde que late una vez)
       justOn: {},
       socialSound: true,
@@ -125,6 +127,8 @@ export default {
     hideMobileDock() { return !!this.$route?.meta?.immersive },
     openChatRequest() { return sidebarState.openChatRequest },
     panelOpen() { return this.embedded || this.mobileOpen },
+    // Compu: el chat es una ventana flotante aparte (no reemplaza la lista).
+    floating() { return !this.embedded },
     sidebarTopPx() { return (this.headerH + this.sidebarGapPx) + 'px' },
     sidebarBottomPx() { return this.sidebarGapPx + 'px' },
     presence() { return presenceState.value },
@@ -204,7 +208,7 @@ export default {
         if (!friendIds.has(id) || prev[id]) continue
         this.justOn = { ...this.justOn, [id]: true }
         setTimeout(() => { const j = { ...this.justOn }; delete j[id]; this.justOn = j }, 1800)
-        if (this.mobileOpen && this.view === 'list') playSocial('friendOn')
+        if (this.mobileOpen && (this.floating || this.view === 'list')) playSocial('friendOn')
       }
     },
     // Click en un toast de DM (o cualquier otro disparador externo) → abrir ese chat.
@@ -245,13 +249,27 @@ export default {
     },
     toggleMobile() {
       this.mobileOpen = !this.mobileOpen
+      if (this.floating) { if (this.mobileOpen) this.refresh(); return }
       if (this.mobileOpen) { this.view = 'list'; this.refresh() }
       else if (this.view === 'chat') { this.view = 'list'; this.detachChatRealtime() }
     },
     closeMobile() {
       if (this.embedded) { if (this.view === 'chat') this.backToList(); return }
       this.mobileOpen = false
-      if (this.view === 'chat') { this.view = 'list'; this.detachChatRealtime() }
+      // En compu la ventana de chat sigue abierta aunque se cierre la lista.
+      if (!this.floating && this.view === 'chat') { this.view = 'list'; this.detachChatRealtime() }
+    },
+    isViewingPeer(id) {
+      if (this.view !== 'chat' || this.activePeerId !== id) return false
+      return this.floating ? !this.floatMin : this.mobileOpen
+    },
+    restoreFloat() {
+      this.floatMin = false
+      this.floatUnread = 0
+      this.$nextTick(() => { this.scrollChatToBottom?.(); this.$refs.floatWin?.querySelector('input[aria-label="Mensaje"]')?.focus() })
+    },
+    onFloatKey(e) {
+      if (e.key === 'Escape' && this.floating && this.view === 'chat' && !this.floatMin && !this.report.open) this.floatMin = true
     },
     measureHeader() {
       // Solo importa en desktop (lg+): rail y centrado del panel son lg-only.
@@ -269,6 +287,9 @@ export default {
       // La hoja de reporte vive en <body>: tocarla no tiene que cerrar el dock.
       if (this.report.open) return
       try {
+        // Usar la ventana de chat no cierra la lista de amigos.
+        if (this.$refs.floatWin?.contains?.(e.target)) return
+        if (e.target?.closest?.('[data-rail]')) return
         const panel = this.$refs.dockPanel
         const toggles = [this.$refs.desktopToggleBtn, this.$refs.mobileToggleBtn].filter(Boolean)
         if (panel && panel.contains(e.target)) return
@@ -344,7 +365,14 @@ export default {
       try { const { data } = await fetchRecentConversations(50); this.threads = data || [] } catch {}
     },
     openFromRail(peerId) {
-      // Desde el rail preview: abre el drawer directo en el chat del amigo.
+      // Compu: abre (o trae al frente) la ventana flotante de ese amigo.
+      if (this.floating) {
+        this.floatMin = false
+        this.floatUnread = 0
+        if (this.view === 'chat' && this.activePeerId === peerId) { this.restoreFloat(); return }
+        this.openChat(peerId)
+        return
+      }
       this.mobileOpen = true
       this.openChat(peerId)
     },
@@ -361,6 +389,8 @@ export default {
     },
     clearRailHover() { this.hover.id = null },
     async openChat(peerId) {
+      this.floatMin = false
+      this.floatUnread = 0
       const row = this.baseRows.find(r => r.id === peerId)
       if (row) row.unread = 0
       const t = this.threads.find(x => x.peer_id === peerId)
@@ -401,6 +431,8 @@ export default {
       setSocialSoundOn(this.socialSound)
     },
     backToList() {
+      this.floatMin = false
+      this.floatUnread = 0
       this.view = 'list'
       this.activePeerId = null
       this.activePeer = { id: null }
@@ -540,7 +572,9 @@ export default {
       const ch = supabase.channel(`friends-dm:${this.user.id}`)
       ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `recipient_id=eq.${this.user.id}` }, (payload) => {
         const row = payload?.new
-        const viewing = row && ((this.mobileOpen && this.view === 'chat' && this.activePeerId === row.sender_id) || shellState.embeddedChatPeer === row.sender_id)
+        const viewing = row && (this.isViewingPeer(row.sender_id) || shellState.embeddedChatPeer === row.sender_id)
+        // Ventana minimizada de ese amigo: globito en la barra de la ventana.
+        if (row && this.floating && this.view === 'chat' && this.floatMin && this.activePeerId === row.sender_id) this.floatUnread++
         playSocial(viewing ? 'msgIn' : 'dmChime')
         this.loadThreads()
         this.maybeToastIncomingDm(payload?.new)
@@ -554,8 +588,9 @@ export default {
     // Toast efímero estilo WhatsApp: solo si NO estoy ya mirando ese chat puntual.
     maybeToastIncomingDm(row) {
       if (!row?.sender_id) return
-      const viewingThisChat = this.mobileOpen && this.view === 'chat' && this.activePeerId === row.sender_id
-      if (viewingThisChat || shellState.embeddedChatPeer === row.sender_id) return
+      // Sin aviso si ya estoy mirando ese chat, o si su ventana está abierta (aunque minimizada).
+      const windowOpen = this.floating && this.view === 'chat' && this.activePeerId === row.sender_id
+      if (this.isViewingPeer(row.sender_id) || windowOpen || shellState.embeddedChatPeer === row.sender_id) return
       const friend = (this.friends || []).find(f => f.id === row.sender_id)
       const c = this.cos[row.sender_id] || {}
       pushDmToast({
@@ -577,6 +612,7 @@ export default {
     this._presenceSince = Date.now()
     if (!this.embedded) {
       document.addEventListener('mousedown', this.onDocumentPointerDown)
+      document.addEventListener('keydown', this.onFloatKey)
       this.measureHeader()
       window.addEventListener('resize', this.measureHeader)
     }
@@ -589,6 +625,7 @@ export default {
   },
   unmounted() {
     document.removeEventListener('mousedown', this.onDocumentPointerDown)
+    document.removeEventListener('keydown', this.onFloatKey)
     window.removeEventListener('resize', this.measureHeader)
     try { this._unsubAuth?.() } catch {}
     if (this.embedded) shellState.embeddedChatPeer = null
@@ -617,7 +654,7 @@ export default {
 
       <!-- Amigos: solo avatar (icono + borde) + estado -->
       <div class="flex-1 min-h-0 w-full overflow-y-auto rail-scroll flex flex-col items-center gap-2 py-1">
-        <button v-for="r in sortedRows" :key="r.id" @click="openFromRail(r.id)"
+        <button v-for="r in sortedRows" :key="r.id" @click="openFromRail(r.id)" data-rail="1"
           @mouseenter="onRailHover(r, $event)" @mouseleave="clearRailHover"
           class="relative shrink-0 rounded-full hover:scale-110 transition" :class="[r.status==='offline' ? 'opacity-60 hover:opacity-100' : '', r.status==='playing' ? 'fd-ring-play' : '', justOn[r.id] ? 'fd-ring-on' : '']"
           :aria-label="'Chatear con ' + r.name">
@@ -646,14 +683,14 @@ export default {
          antes era una card chica flotante en la esquina, quedaba apretada para
          escribir o leer. Desktop (lg+): sigue siendo la card flotante de siempre. -->
     <Transition name="dock-pop">
-    <div v-if="panelOpen" ref="dockPanel"
+    <div v-if="panelOpen && (floating || view === 'list')" ref="dockPanel"
       :class="embedded
         ? 'fd-embedded relative w-full flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950'
         : 'fd-dock-panel fixed z-[46] inset-0 w-full h-full lg:inset-auto lg:right-[92px] lg:w-[340px] lg:h-auto lg:max-h-none flex flex-col overflow-hidden border-0 lg:rounded-2xl lg:border lg:border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 lg:backdrop-blur-xl shadow-2xl'"
       :style="{ '--fd-top': sidebarTopPx, '--fd-bottom': sidebarBottomPx }">
 
       <!-- ===== Vista LISTA ===== -->
-      <template v-if="view === 'list'">
+      <template v-if="view === 'list' || floating">
         <div class="flex items-center gap-2 px-3.5 py-2.5 border-b border-white/10 bg-white/[0.02]">
           <span class="font-display font-bold text-white leading-tight text-sm flex-1">Amigos</span>
           <span class="text-[11px] text-slate-400 mr-0.5"><span class="text-emerald-400 font-bold">{{ onlineCount }}</span> en línea</span>
@@ -718,23 +755,36 @@ export default {
 
       </template>
 
-      <!-- ===== Vista CHAT ===== -->
-      <template v-else>
-        <div class="flex items-center gap-3 px-4 py-3.5 border-b border-white/10 bg-white/[0.02]">
-          <button @click="backToList" class="h-9 w-9 grid place-items-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition shrink-0" title="Volver">
+    </div>
+    </Transition>
+
+    <!-- ───────── Ventana de CHAT ─────────
+         Compu: ventana flotante aparte abajo a la derecha (tipo LoL / Facebook / LinkedIn),
+         independiente de la lista de amigos; se puede minimizar.
+         Celular (/social embebido): ocupa el lugar de la lista. -->
+    <Teleport to="body" :disabled="embedded">
+    <Transition :name="floating ? 'fd-float' : 'dock-pop'">
+    <div v-if="view === 'chat' && (floating || panelOpen)" ref="floatWin"
+      :class="embedded
+        ? 'fd-embedded relative w-full flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950'
+        : ['fd-float fixed z-[47] flex flex-col overflow-hidden rounded-t-2xl border border-b-0 shadow-2xl', floatMin ? 'is-min' : '', floatUnread ? 'has-new' : '']"
+      :style="floating ? { right: (mobileOpen ? 448 : 92) + 'px' } : null"
+      role="dialog" :aria-label="'Chat con ' + (activePeer.display_name || 'amigo')">
+        <div :class="floating ? 'fd-float-bar' : 'flex items-center gap-3 px-4 py-3.5 border-b border-white/10 bg-white/[0.02]'" @click="floating && floatMin && restoreFloat()">
+          <button v-if="!floating" @click="backToList" class="h-9 w-9 grid place-items-center rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition shrink-0" title="Volver">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
           <!-- Sin activePeer.id todavía (justo al abrir, mientras carga el perfil)
                no debe ser navegable: evita un link roto a /u/null por un instante. -->
           <component :is="activePeer.id ? 'router-link' : 'div'" :to="activePeer.id ? `/u/${activePeer.id}` : undefined" @click="activePeer.id && closeMobile()" class="relative shrink-0">
-            <UserAvatar :size="46" :avatar-url="activePeer.avatar_url" :initial="initial({ name: activePeer.display_name || activePeer.email })" :frame-key="cos[activePeerId]?.frameKey || 'none'" :icon-glyph="cos[activePeerId]?.iconGlyph || ''" :icon-bg="cos[activePeerId]?.iconBg || 'emerald'" :level="cos[activePeerId]?.frameLevel ?? null" :streak="cos[activePeerId]?.dailyStreak || 0" />
+            <UserAvatar :size="floating ? 36 : 46" :avatar-url="activePeer.avatar_url" :initial="initial({ name: activePeer.display_name || activePeer.email })" :frame-key="cos[activePeerId]?.frameKey || 'none'" :icon-glyph="cos[activePeerId]?.iconGlyph || ''" :icon-bg="cos[activePeerId]?.iconBg || 'emerald'" :level="cos[activePeerId]?.frameLevel ?? null" :streak="cos[activePeerId]?.dailyStreak || 0" />
             <span class="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-slate-900" :class="activePresence.dot"></span>
           </component>
           <div class="min-w-0 flex-1">
-            <div class="font-bold text-white truncate leading-tight text-base">{{ activePeer.display_name || activePeer.email || 'Usuario' }}</div>
-            <div class="text-xs text-slate-400 truncate mt-0.5">{{ activePresence.label }}</div>
+            <div class="font-bold text-white truncate leading-tight" :class="floating ? 'text-[15px]' : 'text-base'">{{ activePeer.display_name || activePeer.email || 'Usuario' }}</div>
+            <div class="text-xs truncate mt-0.5" :class="activePresence.dot.includes('amber') ? 'text-amber-300' : 'text-slate-400'">{{ activePresence.label }}</div>
           </div>
-          <div v-if="modAvailable" class="relative shrink-0">
+          <div v-if="modAvailable && !(floating && floatMin)" class="relative shrink-0" @click.stop>
             <button type="button" @click="chatMenuOpen = !chatMenuOpen; retentionInfoOpen = false"
               class="h-11 w-11 grid place-items-center rounded-full text-slate-300 hover:text-white hover:bg-white/10 transition"
               :class="chatMenuOpen ? 'bg-white/10' : ''" aria-label="Más opciones del chat" aria-haspopup="menu" :aria-expanded="chatMenuOpen">
@@ -755,7 +805,7 @@ export default {
               </button>
             </div>
           </div>
-          <div class="relative shrink-0">
+          <div v-if="!(floating && floatMin)" class="relative shrink-0" @click.stop>
             <button
               @mouseenter="retentionInfoOpen = true" @mouseleave="retentionInfoOpen = false"
               @click="retentionInfoOpen = !retentionInfoOpen" type="button"
@@ -767,7 +817,18 @@ export default {
               Los mensajes de este chat se borran automáticamente después de <span class="text-white font-semibold">48 horas</span> para mantener la app liviana. Guardá lo importante por otro medio.
             </div>
           </div>
+          <template v-if="floating">
+            <span v-if="floatMin && floatUnread" :key="'fu' + floatUnread" class="fd-bump shrink-0 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold grid place-items-center">{{ floatUnread > 9 ? '9+' : floatUnread }}</span>
+            <button type="button" class="fd-float-btn" @click.stop="floatMin ? restoreFloat() : (floatMin = true)" :aria-label="floatMin ? 'Abrir chat' : 'Minimizar chat'" :title="floatMin ? 'Abrir' : 'Minimizar'">
+              <svg v-if="floatMin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="h-4 w-4" aria-hidden="true"><path d="M5 12h14"/></svg>
+            </button>
+            <button type="button" class="fd-float-btn" @click.stop="backToList" aria-label="Cerrar chat" title="Cerrar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" class="h-4 w-4" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </template>
         </div>
+      <div v-show="!floatMin || !floating" class="flex flex-col flex-1 min-h-0">
 
         <div ref="chatContainer" class="flex-1 overflow-y-auto p-3 bg-black/10 rail-scroll">
           <div v-if="chatLoading" class="flex flex-col gap-2 items-start animate-pulse">
@@ -845,9 +906,10 @@ export default {
             </button>
           </div>
         </form>
-      </template>
+      </div>
     </div>
     </Transition>
+    </Teleport>
 
     <!-- ───────── Modal: reportar bug ───────── -->
     <Teleport v-if="!embedded" to="body">
@@ -926,6 +988,28 @@ export default {
   .fd-dock-panel { top: var(--fd-top, 90px); bottom: var(--fd-bottom, 80px); }
 }
 
+/* ── Ventana de chat flotante (compu) ── */
+.fd-float {
+  bottom: 0; width: 360px; height: min(500px, calc(100vh - 110px));
+  background: linear-gradient(180deg, #111735, #0b1024);
+  border-color: rgba(252, 211, 77, .28);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, .55);
+  transition: height .28s cubic-bezier(.16, 1, .3, 1), right .28s cubic-bezier(.16, 1, .3, 1), border-color .2s;
+}
+.fd-float.is-min { height: 60px; cursor: pointer; }
+.fd-float.is-min.has-new { border-color: #fcd34d; animation: fd-float-new 1.6s ease-in-out infinite; }
+@keyframes fd-float-new { 50% { box-shadow: 0 -6px 24px rgba(252, 211, 77, .35); } }
+.fd-float-bar {
+  display: flex; align-items: center; gap: 10px; height: 60px; flex-shrink: 0; padding: 0 8px 0 12px;
+  background: linear-gradient(90deg, #1a2250, #141a38); border-bottom: 1px solid rgba(255, 255, 255, .06);
+}
+.fd-float-btn { width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center; border-radius: 10px; color: #cbd5e1; transition: background .15s, color .15s; }
+.fd-float-btn:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+.fd-float-btn:focus-visible { outline: 2px solid #fcd34d; outline-offset: 1px; }
+.fd-float-enter-active { transition: transform .38s cubic-bezier(.22, 1.2, .36, 1), opacity .25s; }
+.fd-float-leave-active { transition: transform .22s ease, opacity .18s ease; }
+.fd-float-enter-from, .fd-float-leave-to { transform: translateY(40px); opacity: 0; }
+
 /* ── Presencia ── */
 .fd-dot-play { box-shadow: 0 0 0 0 rgba(252, 211, 77, .7); animation: fd-dot 1.6s ease-out infinite; }
 @keyframes fd-dot { 70% { box-shadow: 0 0 0 6px rgba(252, 211, 77, 0); } 100% { box-shadow: 0 0 0 0 rgba(252, 211, 77, 0); } }
@@ -969,6 +1053,7 @@ export default {
 @keyframes fd-send { 40% { transform: translateX(4px) rotate(-8deg) scale(.92); } }
 
 @media (prefers-reduced-motion: reduce) {
+  .fd-float, .fd-float.is-min.has-new { transition: none; animation: none; }
   .fd-dot-play, .fd-ring-on, .fd-bump, .fd-msg-in, .fd-msg-out, .fd-ticks.is-read, .fd-dots i, .fd-send { animation: none; }
 }
 </style>
